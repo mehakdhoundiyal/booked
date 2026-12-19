@@ -1,0 +1,40 @@
+{
+  "version": 1,
+  "intro": "I'm your Booking Guide. I'll ask about 17 questions, one at a time, to learn what makes you worth booking. It takes about 15 minutes. Every answer goes into your Guest Brain, and every pitch is built only from what you tell me here. You can say 'skip' and come back later.",
+  "steps": [
+    {"step": "Setup", "questions": [
+      {"id": "sender", "q": "Which email should pitches come from, and is it you or someone representing you (an agent, assistant or PR person)?", "purpose": "Hosts reply to a real person on a credible domain. A company address beats a personal Gmail.", "file": "config.json:sender", "canDefer": false, "followUps": ["What name and title should the email be signed with?", "Is this on Gmail/Google Workspace, Outlook or another provider (GoDaddy, Zoho)? I need it to set up sending."]},
+      {"id": "approval", "q": "Who approves pitches before they go out, and how many emails a day are you comfortable sending?", "purpose": "Sets the daily cap and the review step. Nothing is ever sent without a yes.", "file": "config.json:daily_cap", "canDefer": true, "followUps": []}
+    ]},
+    {"step": "Who you are", "questions": [
+      {"id": "identity", "q": "Your full name as it should appear on a show, your title, and your company.", "purpose": "Used in every intro line.", "file": "guest/profile.md", "canDefer": false, "followUps": []},
+      {"id": "one_line", "q": "In one sentence: what do you do, and for whom?", "purpose": "The line a host reads aloud to introduce you.", "file": "guest/profile.md", "canDefer": false, "followUps": ["Say it the way you'd say it at a dinner party, not a website."]}
+    ]},
+    {"step": "Proof", "questions": [
+      {"id": "wins", "q": "Your 3 to 5 biggest results, each with an exact number: revenue, deal size, growth %, time saved, famous clients. Only things you're happy to hear read on air.", "purpose": "These become subject lines. Hosts book the number, not the job title.", "file": "guest/proof.md", "canDefer": false, "followUps": ["Which one would make a stranger say 'wait, how?'", "Is that number exact? If you said 'about' or 'over', what is the real figure?", "Over what time period, and for whom?"]},
+      {"id": "case_studies", "q": "Pick your two best case studies. For each: who it was for, what the problem was, what you did, and the result in numbers.", "purpose": "Becomes the bullets a host scans before saying yes.", "file": "guest/proof.md", "canDefer": true, "followUps": ["What happened on day one, or in the first week? Specific moments sell."]},
+      {"id": "credibility", "q": "Anything else that makes you credible: press, awards, famous clients, books, previous podcast appearances (with links)?", "purpose": "Lowers the host's risk in saying yes.", "file": "guest/proof.md", "canDefer": true, "followUps": []}
+    ]},
+    {"step": "Your story", "questions": [
+      {"id": "story", "q": "The moment that changed how you work. What happened, and what did you do differently after?", "purpose": "Hosts want a story arc, not a résumé.", "file": "guest/story.md", "canDefer": true, "followUps": ["Is there a number attached to the after?"]},
+      {"id": "contrarian", "q": "What do you believe about your industry that most people in it get wrong?", "purpose": "A contrarian take is the easiest episode title.", "file": "guest/story.md", "canDefer": true, "followUps": ["What evidence do you have that you're right?"]},
+      {"id": "mistake", "q": "A mistake you made that others can learn from, and what it taught you in practice.", "purpose": "Shows you're honest; listeners remember failures.", "file": "guest/story.md", "canDefer": true, "followUps": []}
+    ]},
+    {"step": "Audience", "questions": [
+      {"id": "listener", "q": "Who should hear you? Describe the listener: their job, the size of their business, and the problem keeping them up at night.", "purpose": "Decides which shows we search for.", "file": "guest/audience.md", "canDefer": false, "followUps": ["Which industries or niches especially?"]},
+      {"id": "takeaway", "q": "What should that listener be able to DO after hearing you that they couldn't before?", "purpose": "Hosts care about their audience, not you. This is what we promise them.", "file": "guest/audience.md", "canDefer": false, "followUps": []},
+      {"id": "topics", "q": "Three to five topics you could talk about for 30 minutes with no notes.", "purpose": "Becomes the search terms and the talking points.", "file": "guest/topics.md", "canDefer": false, "followUps": []}
+    ]},
+    {"step": "Goals", "questions": [
+      {"id": "goal", "q": "What do you want from podcasts in the next 90 days: clients, investors, hiring, a book, speaking, credibility? And how many bookings would make it a win?", "purpose": "Tells us which shows are worth your time and what to measure.", "file": "guest/goals.md", "canDefer": false, "followUps": []},
+      {"id": "dream_shows", "q": "Name three shows you'd love to be on, and any you would refuse.", "purpose": "Seeds the search; the refusals become a block list.", "file": "guest/goals.md", "canDefer": true, "followUps": []},
+      {"id": "capacity", "q": "Your time zone, and how many interviews a month you can realistically do.", "purpose": "Keeps us from booking more than you can record.", "file": "guest/goals.md", "canDefer": true, "followUps": []}
+    ]},
+    {"step": "Voice & boundaries", "questions": [
+      {"id": "voice", "q": "How do you talk? Paste one of your own posts or emails you're proud of, or describe your tone.", "purpose": "Pitches and bios should sound like you.", "file": "guest/voice.md", "canDefer": true, "followUps": []},
+      {"id": "boundaries", "q": "What must never be mentioned: past roles, clients under NDA, personal topics, numbers you don't want public, or things you'd find cringe?", "purpose": "Hard rules every pitch obeys.", "file": "guest/boundaries.md", "canDefer": false, "followUps": ["Anything you've seen other guests say that you never want to sound like?"]},
+      {"id": "links", "q": "Your website, LinkedIn, YouTube or other links, a headshot (file or link), and a booking link if you have one.", "purpose": "Forms and platform profiles ask for these every time.", "file": "guest/profile.md", "canDefer": true, "followUps": []}
+    ]}
+  ],
+  "after": "When all non-deferrable questions are answered: write the Guest Brain files, rank the proof into tiers (biggest gains first), fill config.json (search_terms, fit_keywords, guest.facts, guest.angles), show the user their tier-1 numbers and three sample subject lines, then suggest /find-shows."
+}

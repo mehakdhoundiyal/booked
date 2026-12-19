@@ -1,0 +1,31 @@
+{
+  "mode": "review",
+  "dry_run": true,
+  "daily_cap": 8,
+  "active_within_days": 60,
+  "min_guest_ratio": 0.4,
+  "followup_after_days": 6,
+  "followup_text": "Hi {first}, just bringing this back to the top of your inbox in case it's useful for an upcoming episode. Happy to coordinate a time.",
+  "model": "claude-sonnet-5-5",
+  "search_terms": [
+    "REPLACE: run /setup"
+  ],
+  "fit_keywords": [
+    "REPLACE"
+  ],
+  "guest": {
+    "name": "YOUR NAME",
+    "facts": "Run /setup. Only verifiable facts with real numbers go here.",
+    "angles": "",
+    "positioning": "",
+    "off_limits": ""
+  },
+  "sender": {
+    "name": "",
+    "role": "",
+    "email": "",
+    "smtp_host": "",
+    "smtp_port": 587,
+    "imap_host": ""
+  }
+}

@@ -1,0 +1,45 @@
+[
+ {
+  "id": "matchmaker",
+  "name": "MatchMaker.fm",
+  "url": "https://www.matchmaker.fm",
+  "gets": "Hosts browse guest profiles and invite you",
+  "how": "Email + MatchMaker inbox"
+ },
+ {
+  "id": "podmatch",
+  "name": "PodMatch",
+  "url": "https://podmatch.com",
+  "gets": "Matches you with hosts looking for your topics",
+  "how": "Match emails; you accept and book"
+ },
+ {
+  "id": "podcastguests",
+  "name": "Podcast Guests",
+  "url": "https://podcastguests.com",
+  "gets": "A regular newsletter of hosts asking for guests",
+  "how": "You reply to hosts who fit"
+ },
+ {
+  "id": "qwoted",
+  "name": "Qwoted",
+  "url": "https://www.qwoted.com",
+  "gets": "Journalists and podcasters posting source requests; hosts can invite you directly",
+  "how": "Pitch requests; direct invites by email",
+  "note": "Manually vetted: have LinkedIn and website ready. Representing clients? Ask support for a PR account."
+ },
+ {
+  "id": "connectively",
+  "name": "Connectively (formerly HARO)",
+  "url": "https://connectively.us",
+  "gets": "Journalist questions you can answer for a quote",
+  "how": "Answer in the site; free plan limits answers per month"
+ },
+ {
+  "id": "mentionmatch",
+  "name": "MentionMatch",
+  "url": "https://mentionmatch.com",
+  "gets": "Media requests matched to your expertise",
+  "how": "Email alerts; you pitch"
+ }
+]

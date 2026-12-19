@@ -1,0 +1,41 @@
+{
+  "name": "booked",
+  "productName": "Booked",
+  "version": "0.2.5",
+  "description": "Your podcast booking department, with Claude inside.",
+  "main": "main.js",
+  "license": "MIT",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --mac --arm64"
+  },
+  "devDependencies": {
+    "electron": "44.10.2",
+    "electron-builder": "25.1.8"
+  },
+  "build": {
+    "appId": "com.booked.app",
+    "productName": "Booked",
+    "files": [
+      "main.js",
+      "preload.js",
+      "renderer/**"
+    ],
+    "extraResources": [
+      {
+        "from": "../workspace",
+        "to": "workspace",
+        "filter": [
+          "**/*",
+          "!engine.db",
+          "!*.db"
+        ]
+      }
+    ],
+    "mac": {
+      "category": "public.app-category.productivity",
+      "target": ["dmg", "zip"],
+      "identity": null
+    }
+  }
+}
