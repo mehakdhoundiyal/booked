@@ -27,5 +27,6 @@
     "smtp_host": "",
     "smtp_port": 587,
     "imap_host": ""
-  }
+  },
+  "backup_dir": ""
 }

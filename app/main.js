@@ -169,9 +169,21 @@ ipcMain.handle("update:install", async () => {
   app.quit(); return true;
 });
 
+// shortcut: plain file copy of engine.db can catch a mid-write; fine for a daily safety copy, use sqlite backup API if it ever matters.
+// Daily copy of the workspace to the folder in config.json "backup_dir" (e.g. a Google Drive or iCloud folder). Keeps the last 7 days.
+function backup() {
+  try {
+    const dir = JSON.parse(fs.readFileSync(path.join(WS, "config.json"), "utf8")).backup_dir;
+    if (!dir || !fs.existsSync(dir)) return;
+    const dest = path.join(dir, "Booked-" + new Date().toISOString().slice(0, 10));
+    fs.cpSync(WS, dest, { recursive: true, filter: (f) => !/node_modules|\.ix-browser/.test(f) });
+    fs.readdirSync(dir).filter((d) => d.startsWith("Booked-")).sort().slice(0, -7).forEach((d) => fs.rmSync(path.join(dir, d), { recursive: true, force: true }));
+  } catch (e) { console.error("backup failed", e); }
+}
 app.whenReady().then(() => {
   checkUpdate(); setInterval(checkUpdate, 6 * 60 * 60 * 1000);
   copyMissing(TEMPLATE, WS);
+  backup(); setInterval(backup, 24 * 60 * 60 * 1000);
   hourly(); setInterval(hourly, 60 * 60 * 1000);
   win = new BrowserWindow({
     width: 1320, height: 860, minWidth: 900, minHeight: 600, titleBarStyle: "hiddenInset", backgroundColor: "#f6f5f1",

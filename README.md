@@ -84,6 +84,10 @@ Booked installs a Claude Code workspace that you own and can open in any editor:
 
 © 2026 mehakdho. All rights reserved. See LICENSE.
 
+## Your data
+
+Everything stays in `~/Documents/Booked` on your Mac. Nothing personal is in this repo or the app download. Set `backup_dir` in config.json to a Google Drive or iCloud folder and Booked copies your workspace there every day (last 7 kept).
+
 ## Built with
 
 - **[ix-browser](https://github.com/infinitx-hq/ix-browser-old)** by INFINITX: real Chrome with a saved profile, which Booked uses to fill guest application forms.
