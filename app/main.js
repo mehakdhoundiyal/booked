@@ -1,6 +1,6 @@
 // Booked: desktop shell. Claude Code runs inside the user's workspace (~/Documents/Booked); the engine is Python stdlib.
 const { app, BrowserWindow, ipcMain, shell, Notification, net } = require("electron");
-const { spawn, execFileSync } = require("child_process");
+const { spawn, execFile, execFileSync } = require("child_process");
 const fs = require("fs");
 const path = require("path");
 const os = require("os");
@@ -191,12 +191,23 @@ function backupDir() {
   const root = path.join(cs, first), my = path.join(root, "My Drive");
   return path.join(fs.existsSync(my) ? my : root, "Booked backups");
 }
+// Primary backup: the workspace is a git repo pushed daily to the user's own PRIVATE GitHub repo "booked-backup" (free, permanent, full history).
+// Needs the GitHub CLI signed in; otherwise falls back to the cloud folder above.
 function backup() {
-  try {
-    const dir = backupDir(); if (!dir) return;
-    fs.mkdirSync(dir, { recursive: true });
-    fs.cpSync(WS, path.join(dir, "Booked-" + new Date().toISOString().slice(0, 10)), { recursive: true, filter: (f) => !/node_modules|__pycache__/.test(f) });
-  } catch (e) { console.error("backup failed", e); }
+  const sh = `set -e; export PATH=${JSON.stringify(PATHENV)}; cd ${JSON.stringify(WS)}
+gh auth status >/dev/null 2>&1 || exit 3
+[ -d .git ] || { git init -q -b main; printf '__pycache__/\\nnode_modules/\\n*.log\\n' > .gitignore; }
+u=$(gh api user -q .login); gh repo view "$u/booked-backup" >/dev/null 2>&1 || gh repo create booked-backup --private -d "Booked workspace backup" >/dev/null
+[ "$(gh repo view "$u/booked-backup" --json visibility -q .visibility)" = PRIVATE ] || exit 4
+git remote get-url origin >/dev/null 2>&1 || git remote add origin "https://github.com/$u/booked-backup.git"
+gh auth setup-git >/dev/null 2>&1; git add -A; git -c user.name=Booked -c user.email=backup@booked.local commit -qm "backup $(date +%F)" --no-verify || true
+git push -q -u origin main`;
+  execFile("bash", ["-c", sh], { timeout: 300000 }, (err) => {
+    if (!err) return;
+    try { const dir = backupDir(); if (!dir) return; fs.mkdirSync(dir, { recursive: true });
+      fs.cpSync(WS, path.join(dir, "Booked-" + new Date().toISOString().slice(0, 10)), { recursive: true, filter: (f) => !/node_modules|__pycache__|\/\.git(\/|$)/.test(f) });
+    } catch (e) { console.error("backup failed", e); }
+  });
 }
 app.whenReady().then(() => {
   checkUpdate(); setInterval(checkUpdate, 6 * 60 * 60 * 1000);
