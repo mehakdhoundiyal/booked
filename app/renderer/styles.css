@@ -46,3 +46,4 @@ td{padding:9px 8px;border-bottom:1px solid var(--line);vertical-align:top}td sma
 .msg:not(.me):not(.tool):not(.err){white-space:normal;line-height:1.5;font-size:14px}
 .msg p{margin:0 0 8px}.msg h4{margin:12px 0 6px;font-size:14px}.msg ul,.msg ol{margin:0 0 10px;padding-left:20px}.msg li{margin:3px 0}.msg b{font-weight:600}.msg a{color:#2340c8}
 .msg table{border-collapse:collapse;margin:6px 0 10px;font-size:13px;width:100%}.msg th,.msg td{border:1px solid #ddd;padding:5px 8px;text-align:left;vertical-align:top}.msg th{background:#eee;font-weight:600}
+.chathead{display:flex;gap:8px;padding:10px 12px;border-bottom:1px solid #e6e6e6}.chathead .hist{flex:1;min-width:0;padding:6px 8px;border-radius:8px;border:1px solid #ddd;background:#fff;font-size:13px}.chathead button{font-size:13px}

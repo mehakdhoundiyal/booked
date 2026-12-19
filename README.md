@@ -86,7 +86,7 @@ Booked installs a Claude Code workspace that you own and can open in any editor:
 
 ## Your data
 
-Everything stays in `~/Documents/Booked` on your Mac. Nothing personal is in this repo or the app download. Set `backup_dir` in config.json to a Google Drive or iCloud folder and Booked copies your workspace there every day (last 7 kept).
+Everything stays in `~/Documents/Booked` on your Mac. Nothing personal is in this repo or the app download. Booked copies your workspace every day into iCloud Drive or Google Drive (whichever your Mac has), or the folder you set as `backup_dir` in config.json (every day is kept).
 
 ## Built with
 

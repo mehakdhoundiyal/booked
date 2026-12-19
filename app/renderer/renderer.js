@@ -13,12 +13,28 @@ const PAGES = [
 let page = "studio", shows = [], requests = [];
 
 // ---------- chat (lives across page switches) ----------
-const chat = h(`<div class="chat"><div class="log"></div>
+const chat = h(`<div class="chat"><div class="chathead"><select class="hist" title="Past conversations"></select><button class="newchat">New chat</button></div><div class="log"></div>
   <div class="quick"></div>
   <div class="composer"><textarea placeholder="Ask Booked… e.g. pitch 4 more shows"></textarea>
   <div style="display:flex;flex-direction:column;gap:6px"><button class="primary">Send</button><button class="stop" hidden>Stop</button></div></div></div>`);
 const log = $(".log", chat), box = $("textarea", chat), sendBtn = $(".primary", chat), stopBtn = $(".stop", chat);
-let fresh = true, working = false, cur = null;
+let chatId = null, working = false, cur = null;
+const hist = $(".hist", chat);
+async function loadHist() {
+  const list = await B.chats.list();
+  hist.innerHTML = `<option value="">Past conversations (${list.length})</option>` + list.map((c) => `<option value="${esc(c.id)}" ${c.id === chatId ? "selected" : ""}>${esc(new Date(c.updated).toLocaleDateString(undefined, { day: "numeric", month: "short" }) + " · " + c.title)}</option>`).join("");
+  return list;
+}
+async function openChat(id) {
+  if (working) return;
+  const c = id && await B.chats.get(id); log.innerHTML = ""; chatId = c ? c.id : null;
+  if (!c) bubble("", "New conversation. What should I do?");
+  else for (const [who, t] of c.msgs) { if (who === "me") bubble("me", t); else bubble("", "").innerHTML = md(t); }
+  loadHist();
+}
+hist.onchange = () => hist.value && openChat(hist.value);
+$(".newchat", chat).onclick = () => openChat(null);
+loadHist().then((l) => l.length && openChat(l[0].id));
 const QUICK = ["/continue", "Set me up", "Find shows", "Apply me to 10 shows", "Draft 4 pitches", "Check replies", "Follow-ups due", "Write my platform profiles", "/done"];
 for (const q of QUICK) { const b = h(`<button>${q}</button>`); b.onclick = () => ask(q === "Set me up" ? "/start" : q); $(".quick", chat).append(b); }
 // shortcut: tiny markdown (bold, bullets, numbered, headings, links); swap for a library if replies get richer
@@ -54,7 +70,7 @@ async function ask(text) {
   if (page !== "studio") go("studio");
   bubble("me", text); box.value = ""; working = true; sendBtn.disabled = true; stopBtn.hidden = false; cur = null;
   const thinking = bubble("tool", "Working…");
-  const r = await B.chat.send(text, fresh); fresh = false;
+  const r = await B.chat.send(text, chatId); if (r.chatId && r.chatId !== chatId) { chatId = r.chatId; loadHist(); }
   if (!r.ok) { thinking.textContent = r.err; done(); }
 }
 function done() { working = false; sendBtn.disabled = false; stopBtn.hidden = true; refresh(); }

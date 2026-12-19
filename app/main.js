@@ -99,12 +99,21 @@ ipcMain.handle("claude:check", async () => { const r = await run("claude", ["--v
 ipcMain.handle("open", (_, target) => { if (/^(https?:\/\/|mailto:)/.test(target)) shell.openExternal(target); else shell.openPath(safe(target)); });
 
 // Chat: one Claude Code turn per message, continuing the workspace conversation. Streams text and tool activity.
-ipcMain.handle("chat:send", (e, msg, fresh) => {
+// Saved chats: one JSON file per conversation in <workspace>/chats, resumed with claude --resume <session id>.
+const CHATS = path.join(WS, "chats");
+const chatFile = (id) => path.join(CHATS, path.basename(id) + ".json");
+const loadChat = (id) => { try { return JSON.parse(fs.readFileSync(chatFile(id), "utf8")); } catch { return null; } };
+const saveChat = (c) => { fs.mkdirSync(CHATS, { recursive: true }); c.updated = Date.now(); fs.writeFileSync(chatFile(c.id), JSON.stringify(c)); };
+ipcMain.handle("chats:list", () => { try { return fs.readdirSync(CHATS).filter((f) => f.endsWith(".json")).map((f) => loadChat(f.slice(0, -5))).filter(Boolean).map(({ id, title, updated }) => ({ id, title, updated })).sort((a, b) => b.updated - a.updated); } catch { return []; } });
+ipcMain.handle("chats:get", (_, id) => loadChat(id));
+ipcMain.handle("chat:send", (e, msg, chatId) => {
   if (chatProc) return { ok: false, err: "Still working on the last message." };
+  const chat = (chatId && loadChat(chatId)) || { id: String(Date.now()), title: msg.slice(0, 60), sid: null, msgs: [] };
+  chat.msgs.push(["me", msg]); saveChat(chat);
   const args = ["-p", msg, "--output-format", "stream-json", "--verbose", "--permission-mode", "acceptEdits",
     "--chrome", "--allowedTools", "Bash,Read,Edit,Write,Glob,Grep,WebFetch,WebSearch,Task,mcp__claude-in-chrome__*",
     "--append-system-prompt", "You are running inside the Booked desktop app. The user can only talk to you here. Never send an email, submit a form or sign up anywhere until the user says yes in this chat; one yes covers a whole batch of applications they approved. You have the user's Chrome: fill and submit guest application forms with the bulk-apply skill, using ix-browser (~/.ix-browser/browser.sh). Never book a calendar slot for the guest, never tick a captcha, never pay. \"Apply me to N shows\" means: run the bulk-apply skill for N shows: list the batch, ask \"Submit all N?\" and submit nothing until the user says yes (this is the one question you always ask). Everything else: do it at once with your tools, then report what you did. Do not explain why something might not work, and do not ask the user anything already in config.json, guest/ or memory/. The on/off switch and practice mode only gate sending, never reading. To check replies run `python3 engine.py replies` (it reads the inbox even when the engine is off) and draft an answer for each reply. If it prints NO_EMAIL, say only: \"Connect your email once on the Connections page and I will check replies by myself.\""];
-  if (!fresh) args.unshift("--continue");
+  if (chat.sid) args.unshift("--resume", chat.sid);
   chatProc = spawn("claude", args, { cwd: WS, env: env({ SMTP_PASSWORD: keychainGet() }, true) });
   let buf = "", authFail = false;
   const emit = (type, text) => e.sender.send("chat:event", { type, text });
@@ -114,8 +123,9 @@ ipcMain.handle("chat:send", (e, msg, fresh) => {
       const line = buf.slice(0, i); buf = buf.slice(i + 1);
       try {
         const ev = JSON.parse(line);
+        if (ev.session_id && ev.session_id !== chat.sid) { chat.sid = ev.session_id; saveChat(chat); }
         if (ev.type === "assistant") for (const c of ev.message.content || []) {
-          if (c.type === "text") { if (AUTH.test(c.text) && /API Error|Failed to authenticate/.test(c.text)) { authFail = true; continue; } emit("text", c.text); }
+          if (c.type === "text") { if (AUTH.test(c.text) && /API Error|Failed to authenticate/.test(c.text)) { authFail = true; continue; } emit("text", c.text); chat.msgs.push(["bot", c.text]); saveChat(chat); }
           if (c.type === "tool_use") emit("tool", c.name + (c.input?.command ? ": " + c.input.command.slice(0, 80) : c.input?.file_path ? ": " + path.basename(c.input.file_path) : ""));
         }
         if (ev.type === "result" && ev.is_error) { if (AUTH.test(ev.result || "")) authFail = true; else emit("error", ev.result || "error"); }
@@ -129,7 +139,7 @@ ipcMain.handle("chat:send", (e, msg, fresh) => {
     if (authFail || AUTH.test(err)) emit("login", "Booked needs you to sign in to Claude. It takes a minute and lasts a year.");
     chatProc = null; emit("done", "");
   });
-  return { ok: true };
+  return { ok: true, chatId: chat.id };
 });
 ipcMain.handle("chat:stop", () => { if (chatProc) chatProc.kill(); return true; });
 
@@ -170,14 +180,22 @@ ipcMain.handle("update:install", async () => {
 });
 
 // shortcut: plain file copy of engine.db can catch a mid-write; fine for a daily safety copy, use sqlite backup API if it ever matters.
-// Daily copy of the workspace to the folder in config.json "backup_dir" (e.g. a Google Drive or iCloud folder). Keeps the last 7 days.
+// Daily copy of the workspace into a cloud-synced folder: config "backup_dir", else iCloud Drive, else the first Google Drive/Dropbox/OneDrive folder. Keeps every day.
+function backupDir() {
+  try { const d = JSON.parse(fs.readFileSync(path.join(WS, "config.json"), "utf8")).backup_dir; if (d) return d; } catch {}
+  const icloud = path.join(os.homedir(), "Library", "Mobile Documents", "com~apple~CloudDocs");
+  if (fs.existsSync(icloud)) return path.join(icloud, "Booked backups");
+  const cs = path.join(os.homedir(), "Library", "CloudStorage");
+  const first = fs.existsSync(cs) && fs.readdirSync(cs).find((d) => !d.startsWith("."));
+  if (!first) return null;
+  const root = path.join(cs, first), my = path.join(root, "My Drive");
+  return path.join(fs.existsSync(my) ? my : root, "Booked backups");
+}
 function backup() {
   try {
-    const dir = JSON.parse(fs.readFileSync(path.join(WS, "config.json"), "utf8")).backup_dir;
-    if (!dir || !fs.existsSync(dir)) return;
-    const dest = path.join(dir, "Booked-" + new Date().toISOString().slice(0, 10));
-    fs.cpSync(WS, dest, { recursive: true, filter: (f) => !/node_modules|\.ix-browser/.test(f) });
-    fs.readdirSync(dir).filter((d) => d.startsWith("Booked-")).sort().slice(0, -7).forEach((d) => fs.rmSync(path.join(dir, d), { recursive: true, force: true }));
+    const dir = backupDir(); if (!dir) return;
+    fs.mkdirSync(dir, { recursive: true });
+    fs.cpSync(WS, path.join(dir, "Booked-" + new Date().toISOString().slice(0, 10)), { recursive: true, filter: (f) => !/node_modules|__pycache__/.test(f) });
   } catch (e) { console.error("backup failed", e); }
 }
 app.whenReady().then(() => {
