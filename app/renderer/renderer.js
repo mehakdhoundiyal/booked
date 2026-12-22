@@ -127,7 +127,7 @@ function render() { const m = $("#main"); m.innerHTML = ""; view[page](m); }
 B.requests.onChange(() => refresh());
 function showUpdate(v) {
   if (!v || document.getElementById("upd")) return;
-  const b = h(`<div id="upd" style="position:fixed;top:12px;right:16px;z-index:9;background:#1f2937;color:#fff;padding:10px 14px;border-radius:10px;display:flex;gap:10px;align-items:center;font-size:13px">A new version of Booked (${esc(v)}) is ready.<button class="primary">Update now</button></div>`);
+  const b = h(`<div id="upd" style="position:fixed;top:12px;right:16px;z-index:9;background:#1f2937;color:#fff;padding:10px 14px;border-radius:10px;display:flex;gap:10px;align-items:center;font-size:13px">Booked ${esc(v)} installs by itself when you step away.<button class="primary">Update now</button></div>`);
   $("button", b).onclick = async () => { $("button", b).textContent = "Updating…"; $("button", b).disabled = true; await B.update.install(); };
   document.body.append(b);
 }
