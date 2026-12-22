@@ -183,6 +183,7 @@ def mail_kind(subject, body):
     """A rough label for the Inbox page, by keyword. The full message is always shown next to it."""
     t = plain(subject + "\n" + body)
     if re.search(r"\b(going to|have to|will|need to) pass\b|not (looking|a fit|accepting)|aren.?t looking|have what (i|we) need|decided not", t): return "no"
+    if "read your pitch" in t: return "read"
     if re.search(r"^(updated )?invitation:|you.?re booked", t): return "calendar"
     if re.search(r"\$\s?\d[\d,]*", t) and re.search(r"\bfee\b|sponsored|sponsorship|package", t): return "paid"
     if re.search(r"book (a|your|in)\b|pick (a|the) (time|slot)|calendly\.com|calendar\.app|grab a (recording )?time", t): return "pick a time"
@@ -192,7 +193,7 @@ def mail_kind(subject, body):
 def names_of(name, host):
     """What a host's emails call themselves: the full host name, and the show title without 'The' and 'Show/Podcast'."""
     who = re.sub(r"\(.*?\)", "", plain(host)).strip(); title = re.sub(r"^the | (show|podcast)$", "", plain(name).strip()).strip()
-    return (who if len(who.split()) > 1 else None), (title if len(title) > 11 else None)
+    return (who if len(who.split()) > 1 else None), (title if len(title) > 8 else None)
 
 def match_show(rows, addr, sender, subject, body):
     """Which show an email belongs to: pitched address, then the show's own domain, then host or show name."""
@@ -207,18 +208,26 @@ def match_show(rows, addr, sender, subject, body):
         if (who and who in head) or (title and title in text): return feed
     return ""
 
-def check_replies():
-    """Reads INBOX and Spam in one pass and stores every email from a host once. Always safe: it never sends. Returns the number of new ones, or None without an email login."""
+def is_host(rows, guest, subjects, addr, frm, subj):
+    """True when an email looks like it is from a host. Anything else is still listed as "other", never dropped."""
+    ps, pf, dom = plain(subj), plain(frm), addr.split("@")[-1]
+    if dom == "qwoted.com" and re.search(r"messaged you|read your pitch", ps): return True
+    if ROBOT.search(addr): return False
+    if any(r[3] and (r[3].lower() == addr or dom not in FREEMAIL and r[3].lower().split("@")[-1] == dom) for r in rows): return True
+    if any((w and w in pf) or (t and t in pf + " " + ps) for w, t in (names_of(r[1], r[2]) for r in rows)): return True
+    return bool(guest and guest in ps) or "podcast guest" in ps or (ps.startswith("re:") and re.sub(r"^((re|fwd?):\s*)+", "", ps) in subjects)
+
+def check_replies(force=None):
+    """Reads INBOX and Spam in one pass. Host emails are stored in full; every other email is stored as sender + subject, so nothing is ever dropped silently.
+    Never sends. force = id of an "other" email the user says is from a host. Returns the number of new host emails, or None without an email login."""
     s = CFG["sender"]
     if not (s.get("email") and os.environ.get("SMTP_PASSWORD")):
         print("NO_EMAIL: connect your email on the Connections page once; Booked then checks replies by itself."); return None
     rows = DB.execute("select feed,name,coalesce(host,''),coalesce(email,'') from shows where status not in ('found','skipped','queued','approved')").fetchall()
-    known = {r[0] for r in DB.execute("select id from mails")}
+    known = {r[0] for r in DB.execute("select id from mails where kind!='other'")}
     subjects = {plain(r[0]) for r in DB.execute("select distinct pitch_subject from shows where pitch_subject is not null and sent_at is not null")}
     guest = plain(CFG["guest"].get("name", "")); own = s["email"].lower()
-    pitched = {r[3].lower() for r in rows if r[3]}; domains = {a.split("@")[-1] for a in pitched} - FREEMAIL
-    names = [names_of(r[1], r[2]) for r in rows]
-    since = (now() - timedelta(days=45)).strftime("%d-%b-%Y"); fresh = []
+    since = (now() - timedelta(days=45)).strftime("%d-%b-%Y"); fresh, other = [], []
     m = imaplib.IMAP4_SSL(s.get("imap_host") or "imap.gmail.com", timeout=30); m.login(own, os.environ["SMTP_PASSWORD"])
     dec = lambda v: re.sub(r"\s+", " ", str(email.header.make_header(email.header.decode_header(v or ""))))
     for folder in ("INBOX", "Spam", "Junk", "[Gmail]/Spam"):  # host replies often land in Spam
@@ -229,20 +238,18 @@ def check_replies():
             if not isinstance(part, tuple): continue
             hd = email.message_from_bytes(part[1]); frm, subj = dec(hd["From"]), dec(hd["Subject"])
             addr = email.utils.parseaddr(frm)[1].lower(); mid = (hd["Message-ID"] or f"{addr}|{hd['Date']}|{subj}").strip()
-            if mid in known or not addr or addr == own or ROBOT.search(addr): continue
-            ps = plain(subj); base = re.sub(r"^((re|fwd?):\s*)+", "", ps)
-            if "read your pitch" in ps: continue
-            name_hit = any((w and w in plain(frm)) or (t and t in plain(frm) + " " + ps) for w, t in names)
-            if not (addr in pitched or addr.split("@")[-1] in domains or (guest and guest in ps) or (ps.startswith("re:") and base in subjects)
-                    or name_hit or "podcast guest" in ps or "messaged you" in ps and "qwoted" in addr): continue
-            msg = email.message_from_bytes(m.fetch(part[0].split()[0], "(BODY.PEEK[])")[1][0][1]); body = mail_text(msg); known.add(mid)
+            if mid in known or not addr or addr == own: continue
             try: when = email.utils.parsedate_to_datetime(hd["Date"]).astimezone(timezone.utc).isoformat()
             except Exception: when = now().isoformat()
+            if mid != force and not is_host(rows, guest, subjects, addr, frm, subj):
+                other.append((mid, "", frm, subj, "", when, folder, "other", 1, 1)); continue
+            msg = email.message_from_bytes(m.fetch(part[0].split()[0], "(BODY.PEEK[])")[1][0][1]); body = mail_text(msg); known.add(mid)
             fresh.append((mid, match_show(rows, addr, frm, subj, body), frm, subj, body, when, folder, mail_kind(subj, body)))
     m.logout()
-    for r in fresh:
-        DB.execute("insert or ignore into mails(id,feed,sender,subject,body,date,folder,kind,done) values(?,?,?,?,?,?,?,?,?)", (*r, int(r[7] == "no")))
-        if r[1]: DB.execute("update shows set status=?, replied_at=? where feed=? and status in ('sent','applied','followed_up','replied')", ("declined" if r[7] == "no" else "replied", r[5], r[1]))
+    DB.executemany("insert or ignore into mails(id,feed,sender,subject,body,date,folder,kind,seen,done) values(?,?,?,?,?,?,?,?,?,?)", other)
+    for r in fresh:  # the "no" label is only a guess, so it never files an email away or changes a show to declined
+        DB.execute("insert or replace into mails(id,feed,sender,subject,body,date,folder,kind) values(?,?,?,?,?,?,?,?)", r)
+        if r[1]: DB.execute("update shows set status='replied', replied_at=? where feed=? and status in ('sent','applied','followed_up','replied')", (r[5], r[1]))
     DB.commit(); kv("replies_checked", now().isoformat()); return len(fresh)
 
 def print_replies():
@@ -253,6 +260,9 @@ def print_replies():
     for title, rows, size in (("NEW", new, 2500), ("STILL OPEN", still, 2500)):
         for i, name, frm, subj, body, when, folder, kind, _ in rows:
             print(f"\n=== {title} | {when[:16]} UTC | {name or 'show not matched'} | from {frm} | looks like: {kind}{'' if folder == 'INBOX' else ' | was in Spam'}\nid: {i}\nSubject: {subj}\n{body[:size]}")
+    rest = DB.execute("select id,sender,subject from mails where kind='other' and date>? order by date desc", ((now() - timedelta(days=7)).isoformat(),)).fetchall()
+    print(f"\n=== OTHER | {len(rest)} emails in the last 7 days that do not look like a host. If one is, run: python3 engine.py host MAIL_ID")
+    for i, frm, subj in rest: print(f"{frm} | {subj} | id: {i}")
     DB.execute("update mails set seen=1"); DB.commit()
 
 def follow_up():
@@ -321,6 +331,9 @@ if __name__ == "__main__":
         n = check_replies()
         if n is None: sys.exit(2)
         print(n)
+    elif a[0] == "host":  # host MAIL_ID  - the user says this "other" email is from a host: read it in full and open it
+        if check_replies(force=a[1]) is None: sys.exit(2)
+        print("ok")
     elif a[0] == "mails":  # JSON for the app
         cols = ["id", "feed", "sender", "subject", "body", "date", "folder", "kind", "seen", "done"]
         print(json.dumps({"checked": kv("replies_checked"), "mails": [dict(zip(cols + ["show"], r)) for r in DB.execute(f"select {','.join('m.' + c for c in cols)}, s.name from mails m left join shows s on s.feed=m.feed order by m.date desc")]}))

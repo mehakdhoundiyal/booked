@@ -10,7 +10,8 @@ const PAGES = [
   ["studio", "Booking studio"], ["requests", "Requests"], ["pipeline", "Pipeline"], ["shows", "Shows"], ["pitches", "Pitches"], ["inbox", "Inbox"],
   ["platforms", "Platforms"], ["brain", "Guest Brain"], ["results", "Results"], ["connections", "Connections"],
 ];
-let page = "studio", shows = [], requests = [], inbox = { checked: null, mails: [] };
+document.addEventListener("input", (e) => { if (!chat.contains(e.target)) e.target.dataset.dirty = 1; });  // unsaved typing holds back an automatic update
+let page = localStorage.page || "studio", shows = [], requests = [], inbox = { checked: null, mails: [] };
 const openMails = () => inbox.mails.filter((x) => !x.done);
 
 // ---------- chat (lives across page switches) ----------
@@ -117,7 +118,7 @@ async function foot() {
    <div><span class="dot ${cfg.dry_run ? "" : "on"}"></span>${cfg.dry_run ? "Practice mode (nothing sends)" : "Live sending"}</div>`;
 }
 async function refresh() { [shows, requests, inbox] = await Promise.all([B.shows.list(), B.requests.list(), B.mails.list()]); nav(); render(); foot(); }
-function go(p) { page = p; nav(); render(); }
+function go(p) { page = localStorage.page = p; nav(); render(); }
 
 const view = {};
 function render() { const m = $("#main"); m.innerHTML = ""; view[page](m); }
@@ -153,7 +154,7 @@ view.requests = (m) => {
 view.studio = (m) => {
   const c = counts(), due = shows.filter((s) => s.status === "sent" && s.followup_at && s.followup_at <= new Date().toISOString());
   const left = h(`<div style="overflow:auto"><h1>Booking studio</h1><p class="sub">Today at a glance. Ask anything on the right.</p>
-   <div class="cards">${[["Pitched", (c.sent || 0) + (c.applied || 0) + (c.followed_up || 0) + (c.replied || 0) + (c.booked || 0) + (c.recorded || 0) + (c.live || 0)], ["Hosts who wrote", new Set(inbox.mails.map((x) => x.feed || x.sender)).size], ["Booked", (c.booked || 0) + (c.recorded || 0) + (c.live || 0)], ["Waiting for you", (c.queued || 0)]]
+   <div class="cards">${[["Pitched", (c.sent || 0) + (c.applied || 0) + (c.followed_up || 0) + (c.replied || 0) + (c.booked || 0) + (c.recorded || 0) + (c.live || 0)], ["Hosts who wrote", new Set(inbox.mails.filter((x) => x.kind !== "other").map((x) => x.feed || x.sender)).size], ["Booked", (c.booked || 0) + (c.recorded || 0) + (c.live || 0)], ["Waiting for you", (c.queued || 0)]]
      .map(([k, v]) => `<div class="card stat"><b>${v}</b><span>${k}</span></div>`).join("")}</div>
    <h2>Briefing</h2><ul class="briefing">
      ${requests.filter((r) => r.status === "new").length ? `<li><b>${requests.filter((r) => r.status === "new").length}</b> host request(s) to answer now: open Requests.</li>` : ""}
@@ -218,10 +219,10 @@ view.pitches = (m) => {
   m.append(grid);
 };
 
-const KIND = { no: "Said no", paid: "Wants a fee", "pick a time": "Pick a time", form: "Wants a form filled in", calendar: "Calendar invite", message: "Read this one" };
+const KIND = { read: "Opened your pitch", no: "Maybe a no", paid: "Wants a fee", "pick a time": "Pick a time", form: "Wants a form filled in", calendar: "Calendar invite", message: "Read this one" };
 const when = (t) => new Date(t).toLocaleString(undefined, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
 view.inbox = (m) => {
-  const open = openMails(), old = inbox.mails.filter((x) => x.done);
+  const open = openMails(), other = inbox.mails.filter((x) => x.kind === "other"), old = inbox.mails.filter((x) => x.done && x.kind !== "other");
   m.append(h(`<div><h1>Inbox</h1><p class="sub">Every email from a host, including ones that landed in Spam. ${inbox.checked ? `Last checked ${when(inbox.checked)}.` : "Not checked yet."}</p><button id="check">Check for new replies</button> <span class="small" id="found"></span></div>`));
   $("#check", m).onclick = async (e) => {
     e.target.disabled = true; e.target.textContent = "Checking your inbox…";
@@ -230,7 +231,7 @@ view.inbox = (m) => {
     await refresh(); const f = $("#found"), n = parseInt(r.out) || 0;
     if (f) f.textContent = !r.ok ? "Couldn't reach your mailbox. Try again in a minute." : n ? `${n} new.` : "Nothing new.";
   };
-  if (!inbox.mails.length) return m.append(h(`<p class="empty">No replies yet. Hosts usually answer within 1–2 weeks.</p>`));
+  if (!inbox.mails.some((x) => x.kind !== "other") && !other.length) return m.append(h(`<p class="empty">No replies yet. Hosts usually answer within 1–2 weeks.</p>`));
   const card = (x) => {
     const c = h(`<div class="card" style="margin-top:12px"><b>${esc(x.show || x.sender)}</b><span class="small"><b>${KIND[x.kind] || ""}</b> · ${esc(x.sender)} · ${when(x.date)}${x.folder === "INBOX" ? "" : " · was in Spam"}</span>
       <p class="small">${esc(x.subject)}</p><div class="mailbody"></div>
@@ -244,7 +245,16 @@ view.inbox = (m) => {
     return c;
   };
   m.append(h(`<h2>To deal with (${open.length})</h2>`)); for (const x of open) m.append(card(x));
-  if (old.length) { const d = h(`<details style="margin-top:20px"><summary>Dealt with, or said no (${old.length})</summary></details>`); for (const x of old) d.append(card(x)); m.append(d); }
+  if (old.length) { const d = h(`<details style="margin-top:20px"><summary>Dealt with (${old.length})</summary></details>`); for (const x of old) d.append(card(x)); m.append(d); }
+  if (other.length) {
+    const d = h(`<details style="margin-top:12px"><summary>Other emails, not from a host as far as Booked can tell (${other.length})</summary></details>`);
+    for (const x of other) {
+      const r = h(`<div class="row small" style="margin-top:8px"><button>This is a host</button><span>${esc(x.sender)} · ${esc(x.subject)} · ${when(x.date)}</span></div>`);
+      $("button", r).onclick = async (e) => { e.target.disabled = true; e.target.textContent = "Opening…"; await B.mails.host(x.id); refresh(); };
+      d.append(r);
+    }
+    m.append(d);
+  }
 };
 
 view.platforms = async (m) => {
@@ -328,7 +338,7 @@ view.connections = async (m) => {
   $("#save", f).onclick = async () => {
     const c = await B.config.get(); c.sender = { ...c.sender, name: $("#nm", f).value.trim(), role: $("#rl", f).value.trim(), email: $("#em", f).value.trim(), smtp_host: $("#sh", f).value.trim(), smtp_port: 587, imap_host: $("#ih", f).value.trim() };
     await B.config.set(c); let msg = "Saved.";
-    if ($("#pw", f).value) { msg = (await B.key.set($("#pw", f).value)) ? "Saved. Booked now checks your replies every 15 minutes by itself." : "Saved, but the keychain refused the password."; $("#pw", f).value = ""; B.engine("poll"); }
+    if ($("#pw", f).value) { msg = (await B.key.set($("#pw", f).value)) ? "Saved. Booked now checks your replies every 3 minutes by itself." : "Saved, but the keychain refused the password."; $("#pw", f).value = ""; B.engine("poll"); }
     $("#out", f).textContent = msg; foot();
   };
   $("#save2", f).onclick = async () => { const c = await B.config.get(); c.dry_run = $("#dry", f).checked; c.daily_cap = +$("#cap", f).value; c.followup_after_days = +$("#fu", f).value; await B.config.set(c); $("#out2", f).textContent = "Saved."; foot(); };

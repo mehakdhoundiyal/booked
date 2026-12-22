@@ -1,5 +1,5 @@
 // Booked: desktop shell. Claude Code runs inside the user's workspace (~/Documents/Booked); the engine is Python stdlib.
-const { app, BrowserWindow, ipcMain, shell, Notification, net } = require("electron");
+const { app, BrowserWindow, ipcMain, shell, Notification, net, powerMonitor } = require("electron");
 const { spawn, execFile, execFileSync } = require("child_process");
 const fs = require("fs");
 const path = require("path");
@@ -8,7 +8,7 @@ const os = require("os");
 const WS = process.env.BOOKED_WS || path.join(os.homedir(), "Documents", "Booked");  // BOOKED_WS: test workspaces
 const TEMPLATE = app.isPackaged ? path.join(process.resourcesPath, "workspace") : path.join(__dirname, "..", "workspace");
 const KEY = { service: "booked", account: "smtp" };
-let win, chatProc = null;
+let win, chatProc = null, busy = 0;
 
 // GUI apps on macOS don't get the shell PATH, so ask a login shell once.
 let PATHENV = process.env.PATH;
@@ -37,11 +37,11 @@ function keychainGet(account = KEY.account) {
 
 function run(cmd, args, input) {
   return new Promise((resolve) => {
-    const p = spawn(cmd, args, { cwd: WS, env: env({ SMTP_PASSWORD: keychainGet() }) });
+    const p = spawn(cmd, args, { cwd: WS, env: env({ SMTP_PASSWORD: keychainGet() }) }); busy++;
     let out = "", err = "";
     p.stdout.on("data", (d) => (out += d)); p.stderr.on("data", (d) => (err += d));
     p.on("error", (e) => resolve({ ok: false, out: "", err: String(e) }));
-    p.on("close", (code) => resolve({ ok: code === 0, out, err }));
+    p.on("close", (code) => { busy--; resolve({ ok: code === 0, out, err }); });
     if (input) { p.stdin.write(input); } p.stdin.end();
   });
 }
@@ -55,6 +55,7 @@ ipcMain.handle("requests:set", (_, id, status) => reqs("set", id, status));
 ipcMain.handle("requests:run", () => hourly());
 ipcMain.handle("shows:list", async () => { const r = await engine("export"); try { return JSON.parse(r.out); } catch { return []; } });
 ipcMain.handle("mails:list", async () => { const r = await engine("mails"); try { return JSON.parse(r.out); } catch { return { checked: null, mails: [] }; } });
+ipcMain.handle("mails:host", (_, id) => engine("host", id));
 ipcMain.handle("mails:done", (_, id, on) => engine("done", id, on ? "1" : "0"));
 ipcMain.handle("shows:set", (_, feed, status) => engine("set", feed, status));
 ipcMain.handle("shows:edit", (_, feed, subject, body) => run("python3", ["engine.py", "edit", feed], JSON.stringify({ subject, body })));
@@ -114,7 +115,7 @@ ipcMain.handle("chat:send", (e, msg, chatId) => {
   chat.msgs.push(["me", msg]); saveChat(chat);
   const args = ["-p", msg, "--output-format", "stream-json", "--verbose", "--permission-mode", "acceptEdits",
     "--chrome", "--allowedTools", "Bash,Read,Edit,Write,Glob,Grep,WebFetch,WebSearch,Task,mcp__claude-in-chrome__*",
-    "--append-system-prompt", "You are running inside the Booked desktop app. The user can only talk to you here. Never send an email, submit a form or sign up anywhere until the user says yes in this chat; one yes covers a whole batch of applications they approved. You have the user's Chrome: fill and submit guest application forms with the bulk-apply skill, using ix-browser (~/.ix-browser/browser.sh). Never book a calendar slot for the guest, never tick a captcha, never pay. \"Apply me to N shows\" means: run the bulk-apply skill for N shows: list the batch, ask \"Submit all N?\" and submit nothing until the user says yes (this is the one question you always ask). Everything else: do it at once with your tools, then report what you did. Do not explain why something might not work, and do not ask the user anything already in config.json, guest/ or memory/. The on/off switch and practice mode only gate sending, never reading. To check replies run `python3 engine.py replies` every time the user asks, even if you ran it earlier in this chat: older results are out of date. It reads the inbox and Spam of the connected email and takes a few seconds; you do not need Gmail access. Start with what is new and since when, then what is still open and what each one needs. Say plainly when nothing is new. After a reply is dealt with, run `python3 engine.py done MAIL_ID`. If it prints NO_EMAIL, say only: \"Connect your email once on the Connections page and I will check replies by myself.\""];
+    "--append-system-prompt", "You are running inside the Booked desktop app. The user can only talk to you here. Never send an email, submit a form or sign up anywhere until the user says yes in this chat; one yes covers a whole batch of applications they approved. You have the user's Chrome: fill and submit guest application forms with the bulk-apply skill, using ix-browser (~/.ix-browser/browser.sh). Never book a calendar slot for the guest, never tick a captcha, never pay. \"Apply me to N shows\" means: run the bulk-apply skill for N shows: list the batch, ask \"Submit all N?\" and submit nothing until the user says yes (this is the one question you always ask). Everything else: do it at once with your tools, then report what you did. Do not explain why something might not work, and do not ask the user anything already in config.json, guest/ or memory/. The on/off switch and practice mode only gate sending, never reading. To check replies run `python3 engine.py replies` every time the user asks, even if you ran it earlier in this chat: older results are out of date. It reads the inbox and Spam of the connected email and takes a few seconds; you do not need Gmail access. Start with what is new and since when, then what is still open and what each one needs. Say plainly when nothing is new. The labels are keyword guesses: read each message yourself. Look through the OTHER list too, and if any of it could be a host, say so and run `python3 engine.py host MAIL_ID`. Never tell the user a reply does not exist without having run the command. After a reply is dealt with, run `python3 engine.py done MAIL_ID`. If it prints NO_EMAIL, say only: \"Connect your email once on the Connections page and I will check replies by myself.\""];
   if (chat.sid) args.unshift("--resume", chat.sid);
   chatProc = spawn("claude", args, { cwd: WS, env: env({ SMTP_PASSWORD: keychainGet() }, true) });
   let buf = "", authFail = false;
@@ -165,21 +166,34 @@ async function checkUpdate() {
   try {
     const r = await (await net.fetch(`https://api.github.com/repos/${REPO}/releases/latest`)).json();
     const v = (r.tag_name || "").replace(/^v/, ""), zip = (r.assets || []).find((a) => a.name.endsWith(".zip"));
-    if (zip && newer(v, app.getVersion())) { update = { version: v, url: zip.browser_download_url }; if (win) win.webContents.send("update:available", v); }
+    if (zip && newer(v, app.getVersion())) { if (!update || update.version !== v) update = { version: v, url: zip.browser_download_url }; if (win) win.webContents.send("update:available", v); }
   } catch {}
 }
 ipcMain.handle("update:get", () => update && update.version);
-ipcMain.handle("update:install", async () => {
+async function installUpdate(quiet) {
   if (!update || !app.isPackaged) return false;
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "booked-up-")), zip = path.join(dir, "u.zip");
-  fs.writeFileSync(zip, Buffer.from(await (await net.fetch(update.url)).arrayBuffer()));
-  execFileSync("ditto", ["-x", "-k", zip, dir]);
-  const fresh = path.join(dir, "Booked.app"), cur = path.resolve(process.execPath, "../../..");
-  if (!fs.existsSync(fresh)) return false;
-  const sh = `while kill -0 ${process.pid} 2>/dev/null; do sleep 0.3; done; rm -rf "${cur}" && mv "${fresh}" "${cur}" && xattr -cr "${cur}"; open "${cur}"`;
+  if (!update.fresh) {
+    const r = await net.fetch(update.url); if (!r.ok) return false;
+    fs.writeFileSync(zip, Buffer.from(await r.arrayBuffer()));
+    execFileSync("ditto", ["-x", "-k", zip, dir]);
+    if (!fs.existsSync(path.join(dir, "Booked.app"))) return false;
+    update.fresh = path.join(dir, "Booked.app");
+  }
+  if (quiet && !(await canRestart())) return false;  // downloaded; the next check tries again
+  const cur = path.resolve(process.execPath, "../../..");
+  const sh = `while kill -0 ${process.pid} 2>/dev/null; do sleep 0.3; done; mv "${cur}" "${dir}/old.app" && { mv "${update.fresh}" "${cur}" || mv "${dir}/old.app" "${cur}"; }; xattr -cr "${cur}"; open ${quiet ? "-g " : ""}"${cur}"`;
   spawn("/bin/sh", ["-c", sh], { detached: true, stdio: "ignore" }).unref();
   app.quit(); return true;
-});
+}
+// Updates install by themselves, but never while the user is working in the window, has unsent text, or Booked is busy.
+async function canRestart() {
+  if (chatProc || busy || !win || win.isDestroyed()) return false;
+  if (win.isFocused() && powerMonitor.getSystemIdleTime() < 60) return false;
+  return !(await win.webContents.executeJavaScript(`[...document.querySelectorAll("textarea,input")].some((e) => e.dataset.dirty) || !!document.querySelector("textarea[placeholder^='Ask Booked']")?.value`).catch(() => true));
+}
+async function autoUpdate() { if (update) await installUpdate(true).catch((e) => console.error("update failed", e)); }
+ipcMain.handle("update:install", () => installUpdate(false));
 
 // shortcut: plain file copy of engine.db can catch a mid-write; fine for a daily safety copy, use sqlite backup API if it ever matters.
 // Daily copy of the workspace into a cloud-synced folder: config "backup_dir", else iCloud Drive, else the first Google Drive/Dropbox/OneDrive folder. Keeps every day.
@@ -212,7 +226,7 @@ git push -q -u origin main`;
   });
 }
 app.whenReady().then(() => {
-  checkUpdate(); setInterval(checkUpdate, 6 * 60 * 60 * 1000);
+  checkUpdate(); setInterval(checkUpdate, 10 * 60 * 1000); setInterval(autoUpdate, 60 * 1000);
   copyMissing(TEMPLATE, WS);
   backup(); setInterval(backup, 24 * 60 * 60 * 1000);
   hourly(); setInterval(hourly, 60 * 60 * 1000);
@@ -221,9 +235,10 @@ app.whenReady().then(() => {
     webPreferences: { preload: path.join(__dirname, "preload.js"), contextIsolation: true, nodeIntegration: false },
   });
   win.loadFile(path.join(__dirname, "renderer", "index.html"));
-  // Once the mailbox password is in the keychain, check host replies every 15 minutes without being asked.
-  const poll = async () => { if (keychainGet()) { const r = await engine("poll"), n = r.ok ? parseInt(r.out) || 0 : 0; if (n) new Notification({ title: "Booked", body: `${n} new host email${n > 1 ? "s" : ""}. Open Inbox.` }).show(); if (r.ok) win.webContents.send("chat:event", { type: "replies", text: r.out }); } };
-  setTimeout(poll, 5000); setInterval(poll, 15 * 60 * 1000);
+  // Once the mailbox password is in the keychain, check host replies every 3 minutes, and when the user comes back to the window, without being asked.
+  let polled = 0;
+  const poll = async () => { polled = Date.now(); if (keychainGet()) { const r = await engine("poll"), n = r.ok ? parseInt(r.out) || 0 : 0; if (n) new Notification({ title: "Booked", body: `${n} new host email${n > 1 ? "s" : ""}. Open Inbox.` }).show(); if (r.ok) win.webContents.send("chat:event", { type: "replies", text: r.out }); } };
+  setTimeout(poll, 5000); setInterval(poll, 3 * 60 * 1000); win.on("focus", () => { if (Date.now() - polled > 30000) poll(); });
   win.webContents.setWindowOpenHandler(({ url }) => { shell.openExternal(url); return { action: "deny" }; });
 });
 app.on("window-all-closed", () => app.quit());
