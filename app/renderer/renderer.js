@@ -151,14 +151,24 @@ view.requests = (m) => {
     m.append(c);
   }
 };
+// Front page: who wrote, by name, interested hosts first; then what is booked and when.
+function people() {
+  const seen = new Set(), rank = (x) => x.kind === "pick a time" ? 0 : 1;
+  const rows = openMails().filter((x) => x.kind !== "read").sort((a, b) => rank(a) - rank(b) || (a.date < b.date ? 1 : -1))
+    .filter((x) => { const k = x.feed || x.sender; if (seen.has(k)) return false; seen.add(k); return true; });
+  const name = (x) => x.sender.replace(/<.*/, "").replace(/ via Qwoted/, "").replace(/"/g, "").trim() || x.sender;
+  const booked = shows.filter((s) => s.status === "booked");
+  return `<h2>Hosts to answer (${rows.length})</h2><ul class="briefing">${rows.map((x) => `<li><b>${esc(name(x))}</b>${x.show ? `, ${esc(x.show.split(" | ")[0])}` : ""}<br><span class="small"><b>${KIND[x.kind] || ""}</b> · ${when(x.date)}</span></li>`).join("") || "<li>Nobody is waiting on you.</li>"}</ul>
+   <p class="small">Mailbox last checked ${inbox.checked ? when(inbox.checked) : "never"}. Open Inbox to read and answer.</p>
+   ${booked.length ? `<h2>Booked (${booked.length})</h2><ul class="briefing">${booked.map((s) => `<li><b>${esc(s.name.split(" | ")[0])}</b>${s.host ? `, ${esc(s.host)}` : ""}<br><span class="small">${esc(s.note || "")}</span></li>`).join("")}</ul>` : ""}`;
+}
 view.studio = (m) => {
   const c = counts(), due = shows.filter((s) => s.status === "sent" && s.followup_at && s.followup_at <= new Date().toISOString());
   const left = h(`<div style="overflow:auto"><h1>Booking studio</h1><p class="sub">Today at a glance. Ask anything on the right.</p>
    <div class="cards">${[["Pitched", (c.sent || 0) + (c.applied || 0) + (c.followed_up || 0) + (c.replied || 0) + (c.booked || 0) + (c.recorded || 0) + (c.live || 0)], ["Hosts who wrote", new Set(inbox.mails.filter((x) => x.kind !== "other").map((x) => x.feed || x.sender)).size], ["Booked", (c.booked || 0) + (c.recorded || 0) + (c.live || 0)], ["Waiting for you", (c.queued || 0)]]
      .map(([k, v]) => `<div class="card stat"><b>${v}</b><span>${k}</span></div>`).join("")}</div>
-   <h2>Briefing</h2><ul class="briefing">
+   ${people()}<h2>Also</h2><ul class="briefing">
      ${requests.filter((r) => r.status === "new").length ? `<li><b>${requests.filter((r) => r.status === "new").length}</b> host request(s) to answer now: open Requests.</li>` : ""}
-     ${openMails().length ? `<li><b>${openMails().length}</b> host email${openMails().length > 1 ? "s" : ""} to deal with: open Inbox.</li>` : ""}
      ${due.length ? `<li><b>${due.length}</b> follow-up${due.length > 1 ? "s" : ""} due.</li>` : ""}
      ${c.queued ? `<li><b>${c.queued}</b> pitch${c.queued > 1 ? "es" : ""} need your approval.</li>` : ""}
      ${c.found ? `<li><b>${c.found}</b> researched shows ready to pitch.</li>` : ""}
@@ -219,7 +229,7 @@ view.pitches = (m) => {
   m.append(grid);
 };
 
-const KIND = { read: "Opened your pitch", no: "Maybe a no", paid: "Wants a fee", "pick a time": "Pick a time", form: "Wants a form filled in", calendar: "Calendar invite", message: "Read this one" };
+const KIND = { read: "Opened your pitch", no: "Maybe a no", paid: "Wants a fee", "pick a time": "Interested: pick a time", form: "Wants a form filled in", calendar: "Calendar invite", message: "Read this one" };
 const when = (t) => new Date(t).toLocaleString(undefined, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
 view.inbox = (m) => {
   const open = openMails(), other = inbox.mails.filter((x) => x.kind === "other"), old = inbox.mails.filter((x) => x.done && x.kind !== "other");
