@@ -250,7 +250,7 @@ def print_replies():
     q = "select m.id,coalesce(s.name,''),m.sender,m.subject,m.body,m.date,m.folder,m.kind,m.seen from mails m left join shows s on s.feed=m.feed where {} order by m.date desc"
     new, still = DB.execute(q.format("m.seen=0")).fetchall(), DB.execute(q.format("m.seen=1 and m.done=0")).fetchall()
     print(f"Checked the inbox and spam just now. {len(new)} new since the last time you asked, {len(still)} older still open.")
-    for title, rows, size in (("NEW", new, 2500), ("STILL OPEN", still, 500)):
+    for title, rows, size in (("NEW", new, 2500), ("STILL OPEN", still, 2500)):
         for i, name, frm, subj, body, when, folder, kind, _ in rows:
             print(f"\n=== {title} | {when[:16]} UTC | {name or 'show not matched'} | from {frm} | looks like: {kind}{'' if folder == 'INBOX' else ' | was in Spam'}\nid: {i}\nSubject: {subj}\n{body[:size]}")
     DB.execute("update mails set seen=1"); DB.commit()
