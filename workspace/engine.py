@@ -11,7 +11,7 @@ a host replies. One switch turns it on or off.
   python3 engine.py dashboard    # writes dashboard.html
 Standard library only. Uses curl for HTTP and the `claude` CLI (or ANTHROPIC_API_KEY) to write pitches.
 """
-import re, email.header, json, os, re, sqlite3, subprocess, sys, time, smtplib, imaplib, email.utils, email, html
+import email.header, json, os, re, unicodedata, sqlite3, subprocess, sys, time, smtplib, imaplib, email.utils, email, html
 from email.message import EmailMessage
 from datetime import datetime, timezone, timedelta
 import xml.etree.ElementTree as ET
@@ -25,6 +25,7 @@ create table if not exists kv(k text primary key, v text);
 create table if not exists shows(feed text primary key, name text, host text, email text, apple_url text,
   last_ep text, recent json, guest_ratio real, fit real, score real, status text default 'found',
   pitch_subject text, pitch_body text, sent_at text, followup_at text, replied_at text, note text);
+create table if not exists mails(id text primary key, feed text, sender text, subject text, body text, date text, folder text, kind text, seen int default 0, done int default 0);
 """)
 IT = "{http://www.itunes.com/dtds/podcast-1.0.dtd}"
 now = lambda: datetime.now(timezone.utc)
@@ -163,51 +164,96 @@ def send_approved():
         smtp_send(mail, subj, body)
         DB.execute("update shows set status='sent', sent_at=? where feed=?", (now().isoformat(), feed)); DB.commit()
 
+FREEMAIL = {"gmail.com", "googlemail.com", "outlook.com", "hotmail.com", "yahoo.com", "icloud.com", "mac.com", "me.com", "aol.com", "proton.me"}
+ROBOT = re.compile(r"no-?reply|mailer-daemon|postmaster|podmatch\.com|podcastguests\.com|helpareporter|featured\.com|mentionmatch|fathom\.video", re.I)
+plain = lambda t: "".join(c for c in unicodedata.normalize("NFKD", t or "") if not unicodedata.combining(c)).lower()
+
+def mail_text(msg):
+    """The host's own words: plain text (or HTML with tags removed), without our quoted pitch underneath."""
+    parts = [p for p in msg.walk() if p.get_content_type() == "text/plain"] or [p for p in msg.walk() if p.get_content_type() == "text/html"]
+    if not parts: return ""
+    raw = parts[0].get_payload(decode=True) or b""
+    try: t = raw.decode(parts[0].get_content_charset() or "utf-8", "replace")
+    except LookupError: t = raw.decode("utf-8", "replace")
+    if parts[0].get_content_type() == "text/html": t = html.unescape(re.sub(r"<(style|script).*?</\1>|<[^>]+>", " ", t, flags=re.S | re.I))
+    t = re.split(r"\n\s*On [^\n]{8,120}(?:\n[^\n]{0,120})?wrote:|\n_{10,}\s*\n(?=[\s_]*From:)|\n\s*From: [^\n]+\n\s*(?:Date|Sent):", t.replace("\r", ""))[0]
+    return re.sub(r"\n\s*\n\s*", "\n\n", t).strip()[:4000]
+
+def mail_kind(subject, body):
+    """A rough label for the Inbox page, by keyword. The full message is always shown next to it."""
+    t = plain(subject + "\n" + body)
+    if re.search(r"\b(going to|have to|will|need to) pass\b|not (looking|a fit|accepting)|aren.?t looking|have what (i|we) need|decided not", t): return "no"
+    if re.search(r"^(updated )?invitation:|you.?re booked", t): return "calendar"
+    if re.search(r"\$\s?\d[\d,]*", t) and re.search(r"\bfee\b|sponsored|sponsorship|package", t): return "paid"
+    if re.search(r"book (a|your|in)\b|pick (a|the) (time|slot)|calendly\.com|calendar\.app|grab a (recording )?time", t): return "pick a time"
+    if re.search(r"complete (this|the) (form|application)|application found here|short application|fill (out|in)", t): return "form"
+    return "message"
+
+def names_of(name, host):
+    """What a host's emails call themselves: the full host name, and the show title without 'The' and 'Show/Podcast'."""
+    who = re.sub(r"\(.*?\)", "", plain(host)).strip(); title = re.sub(r"^the | (show|podcast)$", "", plain(name).strip()).strip()
+    return (who if len(who.split()) > 1 else None), (title if len(title) > 11 else None)
+
+def match_show(rows, addr, sender, subject, body):
+    """Which show an email belongs to: pitched address, then the show's own domain, then host or show name."""
+    dom = addr.split("@")[-1]
+    for feed, name, host, mail in rows:
+        if mail and mail.lower() == addr: return feed
+    for feed, name, host, mail in rows:
+        if mail and dom not in FREEMAIL and mail.lower().split("@")[-1] == dom: return feed
+    head = plain(sender + " " + subject); text = head + " " + plain(body)
+    for feed, name, host, mail in rows:
+        who, title = names_of(name, host)
+        if (who and who in head) or (title and title in text): return feed
+    return ""
+
 def check_replies():
-    """Reading the inbox is always safe, so it ignores the on/off switch and practice mode. Returns {feed: latest reply text}."""
+    """Reads INBOX and Spam in one pass and stores every email from a host once. Always safe: it never sends. Returns the number of new ones, or None without an email login."""
     s = CFG["sender"]
     if not (s.get("email") and os.environ.get("SMTP_PASSWORD")):
         print("NO_EMAIL: connect your email on the Connections page once; Booked then checks replies by itself."); return None
-    m = imaplib.IMAP4_SSL(s.get("imap_host", "imap.gmail.com")); m.login(s["email"], os.environ["SMTP_PASSWORD"])
-    # Host replies often land in Spam, so both folders are read.
-    folders = ["INBOX"] + [f for f in ("Spam", "Junk", "[Gmail]/Spam") if m.select(f'"{f}"', readonly=True)[0] == "OK"]
-    found = {}
-    rows = DB.execute("select feed,email,pitch_subject from shows where status in ('sent','followed_up','replied') and email!=''").fetchall()
-    for folder in folders:
-        m.select(f'"{folder}"', readonly=True)
-        for feed, mail, subj in rows:
-            if feed in found: continue
-            # shortcut: matches the pitched address only; a producer replying from another address is caught by the requests reader.
-            typ, ids = m.search(None, f'(FROM "{mail}")')
-            ids = [i for i in (ids[0].split() if ids and ids[0] else [])]
-            for i in reversed(ids):
-                _, data = m.fetch(i, "(BODY.PEEK[])")
-                msg = email.message_from_bytes(data[0][1])
-                if s["email"].lower() in (msg.get("From", "")).lower(): continue  # our own sent copy
-                part = next((p for p in msg.walk() if p.get_content_type() == "text/plain"), msg)
-                found[feed] = (msg.get("Subject", "") + (" [in Spam]" if folder != "INBOX" else ""), (part.get_payload(decode=True) or b"").decode(errors="ignore").strip()[:3000])
-                DB.execute("update shows set status='replied', replied_at=coalesce(replied_at,?) where feed=? and status in ('sent','followed_up')", (now().isoformat(), feed))
-                break
-    DB.commit(); m.logout(); return found
-
-def other_replies(seen):
-    """Replies to our pitches from an address we did not pitch (a producer or assistant). Printed for the agent; statuses are not changed."""
-    s = CFG["sender"]; out = []
-    m = imaplib.IMAP4_SSL(s.get("imap_host", "imap.gmail.com")); m.login(s["email"], os.environ["SMTP_PASSWORD"])
-    pitched = {e.lower() for (e,) in DB.execute("select email from shows where email!=''")}
-    since = (now() - timedelta(days=21)).strftime("%d-%b-%Y")
-    for folder in ["INBOX", "Spam", "Junk", "[Gmail]/Spam"]:
+    rows = DB.execute("select feed,name,coalesce(host,''),coalesce(email,'') from shows where status not in ('found','skipped','queued','approved')").fetchall()
+    known = {r[0] for r in DB.execute("select id from mails")}
+    subjects = {plain(r[0]) for r in DB.execute("select distinct pitch_subject from shows where pitch_subject is not null and sent_at is not null")}
+    guest = plain(CFG["guest"].get("name", "")); own = s["email"].lower()
+    pitched = {r[3].lower() for r in rows if r[3]}; domains = {a.split("@")[-1] for a in pitched} - FREEMAIL
+    names = [names_of(r[1], r[2]) for r in rows]
+    since = (now() - timedelta(days=45)).strftime("%d-%b-%Y"); fresh = []
+    m = imaplib.IMAP4_SSL(s.get("imap_host") or "imap.gmail.com", timeout=30); m.login(own, os.environ["SMTP_PASSWORD"])
+    dec = lambda v: re.sub(r"\s+", " ", str(email.header.make_header(email.header.decode_header(v or ""))))
+    for folder in ("INBOX", "Spam", "Junk", "[Gmail]/Spam"):  # host replies often land in Spam
         if m.select(f'"{folder}"', readonly=True)[0] != "OK": continue
-        _, ids = m.search(None, f'(SINCE {since} SUBJECT "Re:")')
-        for i in (ids[0].split() if ids and ids[0] else []):
-            msg = email.message_from_bytes(m.fetch(i, "(BODY.PEEK[])")[1][0][1])
-            frm = msg.get("From", ""); addr = (re.findall(r"[\w.+-]+@[\w.-]+", frm) or [""])[0].lower()
-            if addr in pitched or addr == s["email"].lower(): continue
-            subj = str(email.header.make_header(email.header.decode_header(msg.get("Subject", ""))))
-            if not any(w in subj.lower() for w in ("guest", "podcast", "episode", "show")): continue
-            part = next((p for p in msg.walk() if p.get_content_type() == "text/plain"), msg)
-            out.append((frm + (" [in Spam]" if folder != "INBOX" else ""), subj, (part.get_payload(decode=True) or b"").decode(errors="ignore").strip()[:2000]))
-    m.logout(); return out
+        ids = m.search(None, f"(SINCE {since})")[1][0].split()
+        if not ids: continue
+        for part in m.fetch(b",".join(ids), "(BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE MESSAGE-ID)])")[1]:
+            if not isinstance(part, tuple): continue
+            hd = email.message_from_bytes(part[1]); frm, subj = dec(hd["From"]), dec(hd["Subject"])
+            addr = email.utils.parseaddr(frm)[1].lower(); mid = (hd["Message-ID"] or f"{addr}|{hd['Date']}|{subj}").strip()
+            if mid in known or not addr or addr == own or ROBOT.search(addr): continue
+            ps = plain(subj); base = re.sub(r"^((re|fwd?):\s*)+", "", ps)
+            if "read your pitch" in ps: continue
+            name_hit = any((w and w in plain(frm)) or (t and t in plain(frm) + " " + ps) for w, t in names)
+            if not (addr in pitched or addr.split("@")[-1] in domains or (guest and guest in ps) or (ps.startswith("re:") and base in subjects)
+                    or name_hit or "podcast guest" in ps or "messaged you" in ps and "qwoted" in addr): continue
+            msg = email.message_from_bytes(m.fetch(part[0].split()[0], "(BODY.PEEK[])")[1][0][1]); body = mail_text(msg); known.add(mid)
+            try: when = email.utils.parsedate_to_datetime(hd["Date"]).astimezone(timezone.utc).isoformat()
+            except Exception: when = now().isoformat()
+            fresh.append((mid, match_show(rows, addr, frm, subj, body), frm, subj, body, when, folder, mail_kind(subj, body)))
+    m.logout()
+    for r in fresh:
+        DB.execute("insert or ignore into mails(id,feed,sender,subject,body,date,folder,kind,done) values(?,?,?,?,?,?,?,?,?)", (*r, int(r[7] == "no")))
+        if r[1]: DB.execute("update shows set status=?, replied_at=? where feed=? and status in ('sent','applied','followed_up','replied')", ("declined" if r[7] == "no" else "replied", r[5], r[1]))
+    DB.commit(); kv("replies_checked", now().isoformat()); return len(fresh)
+
+def print_replies():
+    """New emails first, then everything still open, newest first. Asking again never hides an open reply."""
+    q = "select m.id,coalesce(s.name,''),m.sender,m.subject,m.body,m.date,m.folder,m.kind,m.seen from mails m left join shows s on s.feed=m.feed where {} order by m.date desc"
+    new, still = DB.execute(q.format("m.seen=0")).fetchall(), DB.execute(q.format("m.seen=1 and m.done=0")).fetchall()
+    print(f"Checked the inbox and spam just now. {len(new)} new since the last time you asked, {len(still)} older still open.")
+    for title, rows, size in (("NEW", new, 2500), ("STILL OPEN", still, 500)):
+        for i, name, frm, subj, body, when, folder, kind, _ in rows:
+            print(f"\n=== {title} | {when[:16]} UTC | {name or 'show not matched'} | from {frm} | looks like: {kind}{'' if folder == 'INBOX' else ' | was in Spam'}\nid: {i}\nSubject: {subj}\n{body[:size]}")
+    DB.execute("update mails set seen=1"); DB.commit()
 
 def follow_up():
     cutoff = (now() - timedelta(days=CFG["followup_after_days"])).isoformat()
@@ -269,11 +315,15 @@ if __name__ == "__main__":
             DB.execute("update shows set status='sent', sent_at=?, followup_at=? where feed=?", (now().isoformat(), (now() + timedelta(days=CFG["followup_after_days"])).isoformat(), a[1])); DB.commit()
         print("sent" if not CFG.get("dry_run", True) else "dry run: nothing sent")
     elif a[0] == "replies":  # check the inbox now and print every host reply in full
-        r = check_replies()
-        if r is None: sys.exit(2)
-        names = dict(DB.execute("select feed,name||' ('||coalesce(host,'')||')' from shows").fetchall())
-        pending = DB.execute("select count(*) from shows where status in ('sent','followed_up')").fetchone()[0]
-        print(f"{len(r)} replies, {pending} pitches still waiting.")
-        for f, (subj, body) in r.items(): print(f"\n=== {names.get(f, f)} | {subj}\n{body}")
-        for frm, subj, body in other_replies(set(r)): print(f"\n=== UNMATCHED reply from {frm} | {subj}\n{body}")
+        if check_replies() is None: sys.exit(2)
+        print_replies()
+    elif a[0] == "poll":  # the app's quiet background check: stores new replies, prints how many
+        n = check_replies()
+        if n is None: sys.exit(2)
+        print(n)
+    elif a[0] == "mails":  # JSON for the app
+        cols = ["id", "feed", "sender", "subject", "body", "date", "folder", "kind", "seen", "done"]
+        print(json.dumps({"checked": kv("replies_checked"), "mails": [dict(zip(cols + ["show"], r)) for r in DB.execute(f"select {','.join('m.' + c for c in cols)}, s.name from mails m left join shows s on s.feed=m.feed order by m.date desc")]}))
+    elif a[0] == "done":  # done MAIL_ID [0]  - dealt with, take it off the open list (0 puts it back)
+        DB.execute("update mails set done=?, seen=1 where id=?", (0 if a[2:] == ["0"] else 1, a[1])); DB.commit(); print("ok")
     else: {"run": run, "discover": discover, "status": status, "dashboard": dashboard}[a[0]]()

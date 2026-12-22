@@ -3,6 +3,7 @@ const call = (ch) => (...a) => ipcRenderer.invoke(ch, ...a);
 contextBridge.exposeInMainWorld("booked", {
   wsPath: call("ws:path"),
   shows: { list: call("shows:list"), set: call("shows:set"), edit: call("shows:edit"), send: call("shows:send") },
+  mails: { list: call("mails:list"), done: call("mails:done") },
   engine: call("engine"),
   update: { get: call("update:get"), install: call("update:install"), on: (fn) => ipcRenderer.on("update:available", (_, v) => fn(v)) },
   requests: { list: call("requests:list"), set: call("requests:set"), run: call("requests:run"), onChange: (fn) => ipcRenderer.on("requests:changed", fn) },

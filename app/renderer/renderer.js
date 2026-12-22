@@ -10,7 +10,8 @@ const PAGES = [
   ["studio", "Booking studio"], ["requests", "Requests"], ["pipeline", "Pipeline"], ["shows", "Shows"], ["pitches", "Pitches"], ["inbox", "Inbox"],
   ["platforms", "Platforms"], ["brain", "Guest Brain"], ["results", "Results"], ["connections", "Connections"],
 ];
-let page = "studio", shows = [], requests = [];
+let page = "studio", shows = [], requests = [], inbox = { checked: null, mails: [] };
+const openMails = () => inbox.mails.filter((x) => !x.done);
 
 // ---------- chat (lives across page switches) ----------
 const chat = h(`<div class="chat"><div class="chathead"><select class="hist" title="Past conversations"></select><button class="newchat">New chat</button></div><div class="log"></div>
@@ -81,7 +82,7 @@ B.chat.on((ev) => {
   else if (ev.type === "error") bubble("err", ev.text);
   else if (ev.type === "login") { log.append(signIn(ev.text)); log.scrollTop = 1e9; }
   else if (ev.type === "login-ok") { for (const c of document.querySelectorAll(".signin")) c.remove(); bubble("", "✓ You're signed in to Claude for a year. Ask me anything."); foot(); if (page === "connections") render(); }
-  else if (ev.type === "replies") { if (["inbox", "studio", "pipeline", "results"].includes(page)) render(); }
+  else if (ev.type === "replies") refresh();
   else if (ev.type === "done") done();
 });
 sendBtn.onclick = () => ask(box.value);
@@ -105,7 +106,7 @@ function signIn(note) {
 // ---------- shell ----------
 function counts() { const c = {}; for (const s of shows) c[s.status] = (c[s.status] || 0) + 1; return c; }
 function nav() {
-  const c = counts(), badge = { requests: requests.filter((r) => r.status === "new").length, pitches: (c.queued || 0) + (c.approved || 0), inbox: c.replied || 0 };
+  const c = counts(), badge = { requests: requests.filter((r) => r.status === "new").length, pitches: (c.queued || 0) + (c.approved || 0), inbox: openMails().length };
   $("#nav").innerHTML = PAGES.map(([id, label]) => `<a data-p="${id}" class="${id === page ? "on" : ""}">${label}${badge[id] ? `<span class="n">${badge[id]}</span>` : ""}</a>`).join("");
   for (const a of document.querySelectorAll("#nav a")) a.onclick = () => go(a.dataset.p);
 }
@@ -115,7 +116,7 @@ async function foot() {
    <div><span class="dot ${key && cfg.sender?.email ? "on" : ""}"></span>${esc(cfg.sender?.email || "No sender yet")}</div>
    <div><span class="dot ${cfg.dry_run ? "" : "on"}"></span>${cfg.dry_run ? "Practice mode (nothing sends)" : "Live sending"}</div>`;
 }
-async function refresh() { [shows, requests] = await Promise.all([B.shows.list(), B.requests.list()]); nav(); render(); foot(); }
+async function refresh() { [shows, requests, inbox] = await Promise.all([B.shows.list(), B.requests.list(), B.mails.list()]); nav(); render(); foot(); }
 function go(p) { page = p; nav(); render(); }
 
 const view = {};
@@ -152,11 +153,11 @@ view.requests = (m) => {
 view.studio = (m) => {
   const c = counts(), due = shows.filter((s) => s.status === "sent" && s.followup_at && s.followup_at <= new Date().toISOString());
   const left = h(`<div style="overflow:auto"><h1>Booking studio</h1><p class="sub">Today at a glance. Ask anything on the right.</p>
-   <div class="cards">${[["Pitched", (c.sent || 0) + (c.applied || 0) + (c.followed_up || 0) + (c.replied || 0) + (c.booked || 0) + (c.recorded || 0) + (c.live || 0)], ["Replies", c.replied || 0], ["Booked", (c.booked || 0) + (c.recorded || 0) + (c.live || 0)], ["Waiting for you", (c.queued || 0)]]
+   <div class="cards">${[["Pitched", (c.sent || 0) + (c.applied || 0) + (c.followed_up || 0) + (c.replied || 0) + (c.booked || 0) + (c.recorded || 0) + (c.live || 0)], ["Hosts who wrote", new Set(inbox.mails.map((x) => x.feed || x.sender)).size], ["Booked", (c.booked || 0) + (c.recorded || 0) + (c.live || 0)], ["Waiting for you", (c.queued || 0)]]
      .map(([k, v]) => `<div class="card stat"><b>${v}</b><span>${k}</span></div>`).join("")}</div>
    <h2>Briefing</h2><ul class="briefing">
      ${requests.filter((r) => r.status === "new").length ? `<li><b>${requests.filter((r) => r.status === "new").length}</b> host request(s) to answer now: open Requests.</li>` : ""}
-     ${c.replied ? `<li><b>${c.replied}</b> host repl${c.replied > 1 ? "ies" : "y"} waiting: open Inbox.</li>` : ""}
+     ${openMails().length ? `<li><b>${openMails().length}</b> host email${openMails().length > 1 ? "s" : ""} to deal with: open Inbox.</li>` : ""}
      ${due.length ? `<li><b>${due.length}</b> follow-up${due.length > 1 ? "s" : ""} due.</li>` : ""}
      ${c.queued ? `<li><b>${c.queued}</b> pitch${c.queued > 1 ? "es" : ""} need your approval.</li>` : ""}
      ${c.found ? `<li><b>${c.found}</b> researched shows ready to pitch.</li>` : ""}
@@ -217,25 +218,33 @@ view.pitches = (m) => {
   m.append(grid);
 };
 
+const KIND = { no: "Said no", paid: "Wants a fee", "pick a time": "Pick a time", form: "Wants a form filled in", calendar: "Calendar invite", message: "Read this one" };
+const when = (t) => new Date(t).toLocaleString(undefined, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
 view.inbox = (m) => {
-  const list = shows.filter((s) => s.status === "replied");
-  m.append(h(`<div><h1>Inbox</h1><p class="sub">Hosts who replied. Booked drafts the answer, and you approve it.</p><button id="check">Check for new replies</button></div>`));
+  const open = openMails(), old = inbox.mails.filter((x) => x.done);
+  m.append(h(`<div><h1>Inbox</h1><p class="sub">Every email from a host, including ones that landed in Spam. ${inbox.checked ? `Last checked ${when(inbox.checked)}.` : "Not checked yet."}</p><button id="check">Check for new replies</button> <span class="small" id="found"></span></div>`));
   $("#check", m).onclick = async (e) => {
     e.target.disabled = true; e.target.textContent = "Checking your inbox…";
-    const r = await B.engine("replies");
-    if (/NO_EMAIL/.test(r.out)) { go("connections"); return; }
-    if (/^[1-9]/.test(r.out)) ask("Draft an answer to each new host reply. Here they are:\n" + r.out); else render();
+    const r = await B.engine("poll");
+    if (/NO_EMAIL/.test(r.out)) return go("connections");
+    await refresh(); const f = $("#found"), n = parseInt(r.out) || 0;
+    if (f) f.textContent = !r.ok ? "Couldn't reach your mailbox. Try again in a minute." : n ? `${n} new.` : "Nothing new.";
   };
-  if (!list.length) return m.append(h(`<p class="empty">No replies yet. Hosts usually answer within 1–2 weeks.</p>`));
-  for (const s of list) {
-    const c = h(`<div class="card" style="margin-top:12px"><b>${esc(s.name)}</b><span class="small">${esc(s.host)} · ${esc(s.email)} · replied ${day(s.replied_at)}</span>
-      <p class="small">Your pitch: “${esc(s.pitch_subject)}”</p>
-      <div class="row"><button class="primary draft">Draft my answer</button><button class="book">Mark booked</button><button class="danger no">Mark declined</button></div></div>`);
-    $(".draft", c).onclick = () => ask(`${s.host} from "${s.name}" replied to my pitch. Read the reply (ask me to paste it if you can't reach the inbox) and draft an answer.`);
-    $(".book", c).onclick = async () => { await B.shows.set(s.feed, "booked"); refresh(); };
-    $(".no", c).onclick = async () => { await B.shows.set(s.feed, "declined"); refresh(); };
-    m.append(c);
-  }
+  if (!inbox.mails.length) return m.append(h(`<p class="empty">No replies yet. Hosts usually answer within 1–2 weeks.</p>`));
+  const card = (x) => {
+    const c = h(`<div class="card" style="margin-top:12px"><b>${esc(x.show || x.sender)}</b><span class="small"><b>${KIND[x.kind] || ""}</b> · ${esc(x.sender)} · ${when(x.date)}${x.folder === "INBOX" ? "" : " · was in Spam"}</span>
+      <p class="small">${esc(x.subject)}</p><div class="mailbody"></div>
+      <div class="row">${x.done ? `<button class="undo">Move back to open</button>` : `<button class="primary draft">Draft my answer</button><button class="ok">Done</button>`}</div></div>`);
+    $(".mailbody", c).innerHTML = x.body.split(/(https?:\/\/[^\s<>\])"]+)/).map((t, i) => i % 2 ? `<a href="${esc(t)}" target="_blank">${esc(t.length > 60 ? t.slice(0, 57) + "…" : t)}</a>` : esc(t)).join("");
+    if (x.done) $(".undo", c).onclick = async () => { await B.mails.done(x.id, false); refresh(); };
+    else {
+      $(".ok", c).onclick = async () => { await B.mails.done(x.id, true); refresh(); };
+      $(".draft", c).onclick = () => ask(`Draft an answer to this host email. Show it to me before anything is sent.\nShow: ${x.show || "not matched"}\nFrom: ${x.sender}\nMail id: ${x.id}\nSubject: ${x.subject}\n\n${x.body}`);
+    }
+    return c;
+  };
+  m.append(h(`<h2>To deal with (${open.length})</h2>`)); for (const x of open) m.append(card(x));
+  if (old.length) { const d = h(`<details style="margin-top:20px"><summary>Dealt with, or said no (${old.length})</summary></details>`); for (const x of old) d.append(card(x)); m.append(d); }
 };
 
 view.platforms = async (m) => {
@@ -319,7 +328,7 @@ view.connections = async (m) => {
   $("#save", f).onclick = async () => {
     const c = await B.config.get(); c.sender = { ...c.sender, name: $("#nm", f).value.trim(), role: $("#rl", f).value.trim(), email: $("#em", f).value.trim(), smtp_host: $("#sh", f).value.trim(), smtp_port: 587, imap_host: $("#ih", f).value.trim() };
     await B.config.set(c); let msg = "Saved.";
-    if ($("#pw", f).value) { msg = (await B.key.set($("#pw", f).value)) ? "Saved. Booked now checks your replies every 15 minutes by itself." : "Saved, but the keychain refused the password."; $("#pw", f).value = ""; B.engine("replies"); }
+    if ($("#pw", f).value) { msg = (await B.key.set($("#pw", f).value)) ? "Saved. Booked now checks your replies every 15 minutes by itself." : "Saved, but the keychain refused the password."; $("#pw", f).value = ""; B.engine("poll"); }
     $("#out", f).textContent = msg; foot();
   };
   $("#save2", f).onclick = async () => { const c = await B.config.get(); c.dry_run = $("#dry", f).checked; c.daily_cap = +$("#cap", f).value; c.followup_after_days = +$("#fu", f).value; await B.config.set(c); $("#out2", f).textContent = "Saved."; foot(); };
