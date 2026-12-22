@@ -217,6 +217,14 @@ def is_host(rows, guest, subjects, addr, frm, subj):
     if any((w and w in pf) or (t and t in pf + " " + ps) for w, t in (names_of(r[1], r[2]) for r in rows)): return True
     return bool(guest and guest in ps) or "podcast guest" in ps or (ps.startswith("re:") and re.sub(r"^((re|fwd?):\s*)+", "", ps) in subjects)
 
+def rescue(m, folder, uids):
+    """Moves host emails out of Spam into the main inbox: copy first, and delete the Spam copy only if the copy worked."""
+    if m.select(f'"{folder}"')[0] != "OK": return
+    for u in uids:
+        if m.uid("COPY", u, "INBOX")[0] != "OK": continue
+        m.uid("STORE", u, "+FLAGS", "(\\Deleted)")
+        if "UIDPLUS" in m.capabilities: m.uid("EXPUNGE", u)  # removes this one message only
+
 def check_replies(force=None):
     """Reads INBOX and Spam in one pass. Host emails are stored in full; every other email is stored as sender + subject, so nothing is ever dropped silently.
     Never sends. force = id of an "other" email the user says is from a host. Returns the number of new host emails, or None without an email login."""
@@ -227,24 +235,28 @@ def check_replies(force=None):
     known = {r[0] for r in DB.execute("select id from mails where kind!='other'")}
     subjects = {plain(r[0]) for r in DB.execute("select distinct pitch_subject from shows where pitch_subject is not null and sent_at is not null")}
     guest = plain(CFG["guest"].get("name", "")); own = s["email"].lower()
-    since = (now() - timedelta(days=45)).strftime("%d-%b-%Y"); fresh, other = [], []
+    since = (now() - timedelta(days=45)).strftime("%d-%b-%Y"); fresh, other, spam = [], [], {}
     m = imaplib.IMAP4_SSL(s.get("imap_host") or "imap.gmail.com", timeout=30); m.login(own, os.environ["SMTP_PASSWORD"])
     dec = lambda v: re.sub(r"\s+", " ", str(email.header.make_header(email.header.decode_header(v or ""))))
     for folder in ("INBOX", "Spam", "Junk", "[Gmail]/Spam"):  # host replies often land in Spam
         if m.select(f'"{folder}"', readonly=True)[0] != "OK": continue
         ids = m.search(None, f"(SINCE {since})")[1][0].split()
         if not ids: continue
-        for part in m.fetch(b",".join(ids), "(BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE MESSAGE-ID)])")[1]:
+        for part in m.fetch(b",".join(ids), "(UID BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE MESSAGE-ID)])")[1]:
             if not isinstance(part, tuple): continue
             hd = email.message_from_bytes(part[1]); frm, subj = dec(hd["From"]), dec(hd["Subject"])
             addr = email.utils.parseaddr(frm)[1].lower(); mid = (hd["Message-ID"] or f"{addr}|{hd['Date']}|{subj}").strip()
-            if mid in known or not addr or addr == own: continue
+            if not addr or addr == own: continue
+            host = mid in known or mid == force or is_host(rows, guest, subjects, addr, frm, subj)
+            if host and folder != "INBOX": spam.setdefault(folder, []).append(re.search(rb"UID (\d+)", part[0]).group(1).decode())
+            if mid in known: continue
             try: when = email.utils.parsedate_to_datetime(hd["Date"]).astimezone(timezone.utc).isoformat()
             except Exception: when = now().isoformat()
-            if mid != force and not is_host(rows, guest, subjects, addr, frm, subj):
+            if not host:
                 other.append((mid, "", frm, subj, "", when, folder, "other", 1, 1)); continue
             msg = email.message_from_bytes(m.fetch(part[0].split()[0], "(BODY.PEEK[])")[1][0][1]); body = mail_text(msg); known.add(mid)
             fresh.append((mid, match_show(rows, addr, frm, subj, body), frm, subj, body, when, folder, mail_kind(subj, body)))
+    for folder, uids in spam.items(): rescue(m, folder, uids)
     m.logout()
     DB.executemany("insert or ignore into mails(id,feed,sender,subject,body,date,folder,kind,seen,done) values(?,?,?,?,?,?,?,?,?,?)", other)
     for r in fresh:  # the "no" label is only a guess, so it never files an email away or changes a show to declined

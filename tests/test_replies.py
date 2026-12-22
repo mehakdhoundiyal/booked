@@ -22,4 +22,10 @@ assert H("new@elsewhere.com", "Jo", "Re: Guest idea: x") and H("new@elsewhere.co
 assert not H("n@qwoted.com", "Qwoted", "Forbes: new requests") and not H("news@shop.com", "Shop", "Sale")
 m = EmailMessage(); m.set_content("Yes please.\n\nOn Fri, Dec 18, 2026 at 3:42 PM Me <\nme@x.com> wrote:\n> $5 fee")
 assert e.mail_text(m) == "Yes please."
+class Box:  # a mailbox whose second copy fails
+    capabilities = ("UIDPLUS",); log = []
+    def select(self, f): return ("OK", [])
+    def uid(self, *a): self.log.append(a[:2]); return ("NO" if a[:2] == ("COPY", "2") else "OK", [])
+e.rescue(Box(), "Spam", ["1", "2"])
+assert Box.log == [("COPY", "1"), ("STORE", "1"), ("EXPUNGE", "1"), ("COPY", "2")]  # a failed copy never deletes
 print("ok")

@@ -233,7 +233,7 @@ const KIND = { read: "Opened your pitch", no: "Maybe a no", paid: "Wants a fee",
 const when = (t) => new Date(t).toLocaleString(undefined, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
 view.inbox = (m) => {
   const open = openMails(), other = inbox.mails.filter((x) => x.kind === "other"), old = inbox.mails.filter((x) => x.done && x.kind !== "other");
-  m.append(h(`<div><h1>Inbox</h1><p class="sub">Every email from a host, including ones that landed in Spam. ${inbox.checked ? `Last checked ${when(inbox.checked)}.` : "Not checked yet."}</p><button id="check">Check for new replies</button> <span class="small" id="found"></span></div>`));
+  m.append(h(`<div><h1>Inbox</h1><p class="sub">Every email from a host. Ones that land in Spam are moved to your main inbox. ${inbox.checked ? `Last checked ${when(inbox.checked)}.` : "Not checked yet."}</p><button id="check">Check for new replies</button> <span class="small" id="found"></span></div>`));
   $("#check", m).onclick = async (e) => {
     e.target.disabled = true; e.target.textContent = "Checking your inbox…";
     const r = await B.engine("poll");
@@ -243,7 +243,7 @@ view.inbox = (m) => {
   };
   if (!inbox.mails.some((x) => x.kind !== "other") && !other.length) return m.append(h(`<p class="empty">No replies yet. Hosts usually answer within 1–2 weeks.</p>`));
   const card = (x) => {
-    const c = h(`<div class="card" style="margin-top:12px"><b>${esc(x.show || x.sender)}</b><span class="small"><b>${KIND[x.kind] || ""}</b> · ${esc(x.sender)} · ${when(x.date)}${x.folder === "INBOX" ? "" : " · was in Spam"}</span>
+    const c = h(`<div class="card" style="margin-top:12px"><b>${esc(x.show || x.sender)}</b><span class="small"><b>${KIND[x.kind] || ""}</b> · ${esc(x.sender)} · ${when(x.date)}${x.folder === "INBOX" ? "" : " · found in Spam, moved to your inbox"}</span>
       <p class="small">${esc(x.subject)}</p><div class="mailbody"></div>
       <div class="row">${x.done ? `<button class="undo">Move back to open</button>` : `<button class="primary draft">Draft my answer</button><button class="ok">Done</button>`}</div></div>`);
     $(".mailbody", c).innerHTML = x.body.split(/(https?:\/\/[^\s<>\])"]+)/).map((t, i) => i % 2 ? `<a href="${esc(t)}" target="_blank">${esc(t.length > 60 ? t.slice(0, 57) + "…" : t)}</a>` : esc(t)).join("");
