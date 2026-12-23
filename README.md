@@ -6,13 +6,15 @@
 
 Booked finds shows that fit you, writes to each host about their own recent episode, and brings you the replies.<br>You press approve, then turn up and talk.
 
-**[Download for Mac](../../releases/latest)** &nbsp;·&nbsp; [Install](#install)
+**[Download for Mac](../../releases/latest)** &nbsp;·&nbsp; [See it work](#see-it-work) &nbsp;·&nbsp; [Install](#install)
 
 **One founder's first four weeks**
 
 | 351 | 56 | 15 | 3 |
 |:---:|:---:|:---:|:---:|
 | shows checked | shows pitched | hosts answered | recording invitations |
+
+<img src="images/today.png" width="860" alt="The Today page: how many shows were pitched, which hosts wrote back and what is booked">
 
 </div>
 
@@ -25,6 +27,22 @@ Booked finds shows that fit you, writes to each host about their own recent epis
 - **Requests from hosts looking for guests now.** Every hour it reads your emails from Qwoted, PodMatch, MatchMaker, Podcast Guests and others, and drafts an answer to the strong matches.
 - **A prep sheet before you record.** The host's background, their last 3 episodes, 3 stories to tell and 5 questions they're likely to ask.
 - **Posts for when it's live.** A LinkedIn post, a 3-part thread, a newsletter blurb and a thank-you note to the host.
+
+## See it work
+
+<sub>These are the app's real screens, filled with sample people and shows.</sub>
+
+**1. It finds shows that fit you.** Best match first, with the latest episode and how often they have guests.
+
+<img src="images/shows.png" width="860" alt="The Shows page: podcasts ranked by fit score, each with its latest episode">
+
+**2. It writes a pitch for each host.** Edit it, ask for a better one, or send it.
+
+<img src="images/pitches.png" width="860" alt="The Pitches page: two different pitches, each opening on that host's own episode">
+
+**3. It brings you the replies.** Each one says what the host wants, with your answer one click away.
+
+<img src="images/inbox.png" width="860" alt="The Inbox page: one host wants to pick a time, another wants a form filled in">
 
 ## How it works
 

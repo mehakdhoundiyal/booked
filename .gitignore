@@ -17,3 +17,4 @@ docs/
 guest/*
 !guest/approved/
 memory/handover.md.local
+!images/*.png
