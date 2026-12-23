@@ -83,7 +83,7 @@ Booked installs a Claude Code workspace that you own and can open in any editor:
 5. Open on a real recent episode and bridge it to you.
 6. Nothing leaves without your yes.
 
-© 2026 mehakdho. All rights reserved. See LICENSE.
+© 2026 Mehak Dhoundiyal. All rights reserved. See LICENSE.
 
 ## Your data
 
