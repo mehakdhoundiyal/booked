@@ -2,93 +2,86 @@
 
 # 🎙️ Booked
 
-### Your podcast booking department, running on your Mac.
+### Get interviewed on podcasts. Your Mac does the pitching.
 
-**Tell it who you are once. It finds the shows, researches them, writes a pitch for each one, sends it from your own email and handles the replies.**
+Booked finds shows that fit you, writes to each host about their own recent episode, and brings you the replies.<br>You press approve, then turn up and talk.
 
-[**Download for Mac**](../../releases/latest) · Runs on your own Claude
+**[Download for Mac](../../releases/latest)** &nbsp;·&nbsp; [Install](#install)
 
+**One founder's first four weeks**
+
+| 351 | 56 | 15 | 3 |
+|:---:|:---:|:---:|:---:|
+| shows checked | shows pitched | hosts answered | recording invitations |
 
 </div>
 
----
+## What you get
+
+- **A ranked list of shows.** Booked searches Apple Podcasts, then keeps shows that published in the last 60 days, interview guests and list a contact email. Each one gets a fit score.
+- **A different pitch for every show.** It opens on one of the host's recent episodes and connects it to your best result, with a number.
+- **Your replies in one place.** It checks your mailbox every 3 minutes, moves host emails out of Spam, tells you what each host wants and drafts your answer.
+- **Applications filled in.** Type `Apply me to 10 shows`. Booked finds shows with a guest form, shows you the list, and fills in the forms in a Chrome window after your yes.
+- **Requests from hosts looking for guests now.** Every hour it reads your emails from Qwoted, PodMatch, MatchMaker, Podcast Guests and others, and drafts an answer to the strong matches.
+- **A prep sheet before you record.** The host's background, their last 3 episodes, 3 stories to tell and 5 questions they're likely to ask.
+- **Posts for when it's live.** A LinkedIn post, a 3-part thread, a newsletter blurb and a thank-you note to the host.
 
 ## How it works
 
-```mermaid
-flowchart LR
-  A[17-question interview<br/>builds your Guest Brain] --> B[Find active shows<br/>Apple Podcasts + RSS]
-  B --> C[Check recent episodes<br/>score the fit]
-  C --> D[Write a pitch per show<br/>one real episode, one real number]
-  D --> E{Your yes}
-  E --> F[Send from your own email<br/>minutes apart]
-  F --> G[Read replies + host requests<br/>draft the answer]
-  G --> H[Booked → prep sheet → promo kit]
-```
+| | You | Booked |
+|---|---|---|
+| **Set up** | Answer about 15 minutes of questions | Saves your results, stories, topics and limits as your **Guest Brain** |
+| **Find** | Say who you want to reach | Checks shows and scores them |
+| **Pitch** | Approve each email | Writes it from your Guest Brain and sends it from your own address |
+| **Follow up** | | Writes to quiet hosts once, after 6 days |
+| **Reply** | Pick your recording time | Sorts the answers and drafts yours |
+| **Record** | Turn up and talk | Prepares you before, writes the posts after |
 
-- **It never makes things up.** Every pitch uses only facts from your Guest Brain.
-- **It works in the background.** Every hour it reads your inbox for host replies and podcast requests (Qwoted, PodMatch, MatchMaker, Podcast Guests) and drafts the answers.
-- **It sends like a person.** One pitch at a time, minutes apart, from your own mailbox.
-- **Everything is yours.** Data stays in `~/Documents/Booked`; your password stays in the macOS keychain. No server.
-- **One-click updates.** A banner appears when a new version is out. Press **Update now**.
-
+You can run all of it by typing in the chat: `Find shows`, `Draft 4 pitches`, `Check replies`, `Prep me for Thursday`.
 
 ## Install
 
-1. Install [Claude Code](https://claude.com/claude-code) and sign in once. In Terminal, run `claude` and type `/login`.
-2. Download **Booked.dmg** from [Releases](../../releases), open it and drag Booked into Applications.
-   - The first time, right-click Booked and choose **Open**: the app isn't notarised yet.
-3. Open Booked and press **Set me up**.
+You need a Mac with Apple silicon, and [Claude Code](https://claude.com/claude-code) with a Claude account. Booked runs on your own Claude.
 
-To build from source instead:
+1. **[Download Booked](../../releases/latest)**, open the `.dmg` and drag it into Applications.
+2. The first time, right-click Booked and choose **Open**. It isn't notarised by Apple yet, so macOS asks.
+3. Press **Set me up**.
+
+It starts in practice mode, so you can try everything before a real email goes out. New versions install by themselves.
+
+## You stay in control
+
+- **Your approval first.** You confirm each pitch before it goes, and set the most emails it can send in a day (8 to start).
+- **Your files.** Your Guest Brain, shows and replies are kept in `~/Documents/Booked`. Claude reads them to do the writing. There is no Booked server.
+- **Your password.** It is kept in the macOS keychain.
+- **Your backup.** A daily copy goes to a private GitHub repo in your own account, or to iCloud Drive if you don't use GitHub.
+
+<details>
+<summary><b>For developers</b></summary>
+
+<br>
+
+Booked is an Electron app over a Claude Code workspace you can open in any editor.
+
+| Path | What it is |
+|---|---|
+| `app/` | The Mac app |
+| `workspace/engine.py` | Finds and scores shows, sends, follows up, reads replies. Python standard library only |
+| `workspace/requests_reader.py` | Reads emails from guest-request sites and drafts answers |
+| `workspace/.claude/skills/` | 15 skills, including pitch writing, form filling, interview prep and promo kits |
+| `workspace/.claude/agents/` | A show researcher, and a critic that marks each pitch SEND, FIX or REJECT |
+| `workspace/guide/questions.json` | The setup questions, and which file each answer goes to |
+| `tests/` | Checks for reply sorting and shareable copies |
+
 ```bash
-cd app && npm install && npm start      # run
-npm run dist                             # build Booked.dmg into app/dist
+cd app && npm install && npm start   # run
+npm run dist                         # build the .dmg into app/dist
 ```
 
-## The app
+</details>
 
-| Page | What it does |
-|---|---|
-| **Today** | Who wrote, what is booked, follow-ups due, pitches to approve |
-| **Chats** | Every conversation with Booked, listed in the sidebar; click one to pick it up again |
-| **Pipeline** | Every show by stage: found → pitch drafted → approved → sent → followed up → replied → booked → recorded → live |
-| **Shows** | Active shows that interview guests, with their latest episode, guest ratio and fit score |
-| **Pitches** | Edit, improve, approve and send each pitch; every send asks you to confirm |
-| **Inbox** | Host replies, with a drafted answer for each and booked/declined buttons |
-| **Platforms** | MatchMaker.fm, PodMatch, Podcast Guests, Qwoted, Connectively and MentionMatch, with your profile text ready to paste |
-| **Guest Brain** | Everything Booked knows about you; every pitch is built only from it |
-| **Results** | Booked, recorded and live episodes, who replied, prep sheets, promo kits and your reply rate. **Make a copy to share** saves the results as one file, without emails, chats or passwords |
-| **Connections** | Your sending email (password kept in the macOS keychain), practice mode and daily cap |
+## Credits
 
-## Inside: the workspace (`~/Documents/Booked`)
+Form filling uses [ix-browser](https://github.com/infinitx-hq/ix-browser-old) by [INFINITX](https://infinitxai.com), which gives Booked a real Chrome window with your saved logins.
 
-Booked installs a Claude Code workspace that you own and can open in any editor:
-
-- `CLAUDE.md`: the department's rules and index.
-- `guide/questions.json`: the Booking Guide's 17 questions in 6 steps (setup, who you are, proof, story, audience, goals, voice and boundaries). Each question has a purpose, follow-ups, and the file it feeds.
-- `guest/`: your Guest Brain (profile, proof ranked into tiers, story, audience, topics, goals, voice, boundaries, approved pitches).
-- `.claude/commands/`: `/start /continue /done /find-shows /pitch /send /follow-ups /replies /platforms /form /guest-page /prep /promo /review`.
-- `.claude/skills/`: booking-guide, show-finder, show-researcher, pitch-writing, subject-lines, quality-gate, form-filler, platform-profiles, reply-handler, follow-up, guest-page, interview-prep, promo-kit, weekly-review.
-- `.claude/agents/`: show-researcher and pitch-critic (an adversarial gate that returns SEND, FIX or REJECT).
-- `memory/`: `/continue` and `/done` keep a handover note and a bank of what works, so Booked learns which subject lines get replies.
-- `engine.py`: show discovery (Apple Podcasts plus RSS), scoring, sending and reply detection. Python standard library only.
-
-## The pitch rules
-
-1. Use only facts from your Guest Brain. Nothing is invented.
-2. Every line carries one exact number. Never "hundreds" or "several".
-3. Lead with gains, never with what you spent.
-4. The subject line uses your biggest number for that show's audience.
-5. Open on a real recent episode and bridge it to you.
-6. Nothing leaves without your yes.
-
-© 2026 Mehak Dhoundiyal. All rights reserved. See LICENSE.
-
-## Your data
-
-Everything stays in `~/Documents/Booked` on your Mac. Nothing personal is in this repo or the app download. Every day Booked saves your workspace to a private GitHub repo of your own called `booked-backup` (free, never expires, every version kept). It needs the GitHub CLI signed in (`gh auth login`); without it Booked copies to iCloud Drive or another cloud folder instead.
-
-## Built with
-
-- **[ix-browser](https://github.com/infinitx-hq/ix-browser-old)** by INFINITX: real Chrome with a saved profile, which Booked uses to fill guest application forms.
+© 2026 Mehak Dhoundiyal. All rights reserved. See [LICENSE](LICENSE).
