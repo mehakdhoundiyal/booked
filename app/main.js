@@ -1,5 +1,5 @@
 // Booked: desktop shell. Claude Code runs inside the user's workspace (~/Documents/Booked); the engine is Python stdlib.
-const { app, BrowserWindow, ipcMain, shell, Notification, net, powerMonitor } = require("electron");
+const { app, BrowserWindow, ipcMain, dialog, shell, Notification, net, powerMonitor } = require("electron");
 const { spawn, execFile, execFileSync } = require("child_process");
 const fs = require("fs");
 const path = require("path");
@@ -58,6 +58,18 @@ ipcMain.handle("mails:list", async () => { const r = await engine("mails"); try 
 ipcMain.handle("mails:host", (_, id) => engine("host", id));
 ipcMain.handle("mails:done", (_, id, on) => engine("done", id, on ? "1" : "0"));
 ipcMain.handle("shows:set", (_, feed, status) => engine("set", feed, status));
+// A copy for the guest: one file with results only (engine.py share), opened on their side with "Open a copy".
+ipcMain.handle("copy:make", async () => {
+  const cfg = JSON.parse(fs.readFileSync(path.join(WS, "config.json"), "utf8"));
+  const name = `Booked copy for ${(cfg.guest?.name || "guest").replace(/[\/:]/g, "-")}.json`;
+  const { filePath } = await dialog.showSaveDialog(win, { defaultPath: path.join(app.getPath("documents"), name) });
+  if (!filePath) return { ok: false };
+  const r = await engine("share", filePath); if (r.ok) shell.showItemInFolder(filePath); return r;
+});
+ipcMain.handle("copy:open", async () => {
+  const { filePaths } = await dialog.showOpenDialog(win, { filters: [{ name: "Booked copy", extensions: ["json"] }], properties: ["openFile"] });
+  return filePaths[0] ? engine("open-copy", filePaths[0]) : { ok: false };
+});
 ipcMain.handle("shows:edit", (_, feed, subject, body) => run("python3", ["engine.py", "edit", feed], JSON.stringify({ subject, body })));
 ipcMain.handle("shows:send", async (_, feed) => { await engine("set", feed, "approved"); return engine("send", feed); });
 ipcMain.handle("engine", (_, cmd) => { if (!["status", "on", "off", "discover", "run", "poll"].includes(cmd)) return { ok: false }; return engine(cmd); });
@@ -115,7 +127,7 @@ ipcMain.handle("chat:send", (e, msg, chatId) => {
   chat.msgs.push(["me", msg]); saveChat(chat);
   const args = ["-p", msg, "--output-format", "stream-json", "--verbose", "--permission-mode", "acceptEdits",
     "--chrome", "--allowedTools", "Bash,Read,Edit,Write,Glob,Grep,WebFetch,WebSearch,Task,mcp__claude-in-chrome__*",
-    "--append-system-prompt", "You are running inside the Booked desktop app. The user can only talk to you here. Never send an email, submit a form or sign up anywhere until the user says yes in this chat; one yes covers a whole batch of applications they approved. You have the user's Chrome: fill and submit guest application forms with the bulk-apply skill, using ix-browser (~/.ix-browser/browser.sh). Never book a calendar slot for the guest, never tick a captcha, never pay. \"Apply me to N shows\" means: run the bulk-apply skill for N shows: list the batch, ask \"Submit all N?\" and submit nothing until the user says yes (this is the one question you always ask). Everything else: do it at once with your tools, then report what you did. Do not explain why something might not work, and do not ask the user anything already in config.json, guest/ or memory/. The on/off switch and practice mode only gate sending, never reading. To check replies run `python3 engine.py replies` every time the user asks, even if you ran it earlier in this chat: older results are out of date. It reads the inbox and Spam of the connected email and takes a few seconds; you do not need Gmail access. Start with what is new and since when, then what is still open and what each one needs. Say plainly when nothing is new. The labels are keyword guesses: read each message yourself. Look through the OTHER list too, and if any of it could be a host, say so and run `python3 engine.py host MAIL_ID`. Never tell the user a reply does not exist without having run the command. Run `python3 engine.py done MAIL_ID` only when the user tells you an email is dealt with, never on your own, not even for a no. If it prints NO_EMAIL, say only: \"Connect your email once on the Connections page and I will check replies by myself.\""];
+    "--append-system-prompt", "You are running inside the Booked desktop app. The user can only talk to you here. Never send an email, submit a form or sign up anywhere until the user says yes in this chat; one yes covers a whole batch of applications they approved. You have the user's Chrome: fill and submit guest application forms with the bulk-apply skill, using ix-browser (~/.ix-browser/browser.sh). Never book a calendar slot for the guest, never tick a captcha, never pay. \"Apply me to N shows\" means: run the bulk-apply skill for N shows: list the batch, ask \"Submit all N?\" and submit nothing until the user says yes (this is the one question you always ask). Everything else: do it at once with your tools, then report what you did. Do not explain why something might not work, and do not ask the user anything already in config.json, guest/ or memory/. The on/off switch and practice mode only gate sending, never reading. To check replies run `python3 engine.py replies` every time the user asks, even if you ran it earlier in this chat: older results are out of date. It reads the inbox and Spam of the connected email and takes a few seconds; you do not need Gmail access. Start with what is new and since when, then what is still open and what each one needs. Say plainly when nothing is new. The labels are keyword guesses: read each message yourself, and never call it a no unless the host actually declined. Look through the OTHER list too, and if any of it could be a host, say so and run `python3 engine.py host MAIL_ID`. Never tell the user a reply does not exist without having run the command. Run `python3 engine.py done MAIL_ID` only when the user tells you an email is dealt with, never on your own, not even for a no. If it prints NO_EMAIL, say only: \"Connect your email once on the Connections page and I will check replies by myself.\""];
   if (chat.sid) args.unshift("--resume", chat.sid);
   chatProc = spawn("claude", args, { cwd: WS, env: env({ SMTP_PASSWORD: keychainGet() }, true) });
   let buf = "", authFail = false;
@@ -190,7 +202,7 @@ async function installUpdate(quiet) {
 async function canRestart() {
   if (chatProc || busy || !win || win.isDestroyed()) return false;
   if (win.isFocused() && powerMonitor.getSystemIdleTime() < 60) return false;
-  return !(await win.webContents.executeJavaScript(`[...document.querySelectorAll("textarea,input")].some((e) => e.dataset.dirty) || !!document.querySelector("textarea[placeholder^='Ask Booked']")?.value`).catch(() => true));
+  return !(await win.webContents.executeJavaScript(`[...document.querySelectorAll("textarea,input")].some((e) => e.dataset.dirty) || !!box.value`).catch(() => true));
 }
 async function autoUpdate() { if (update) await installUpdate(true).catch((e) => console.error("update failed", e)); }
 ipcMain.handle("update:install", () => installUpdate(false));

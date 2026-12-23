@@ -50,14 +50,15 @@ npm run dist                             # build Booked.dmg into app/dist
 
 | Page | What it does |
 |---|---|
-| **Booking studio** | Chat with Booked and get a daily briefing: replies waiting, follow-ups due, pitches to approve |
+| **Today** | Who wrote, what is booked, follow-ups due, pitches to approve |
+| **Chats** | Every conversation with Booked, listed in the sidebar; click one to pick it up again |
 | **Pipeline** | Every show by stage: found → pitch drafted → approved → sent → followed up → replied → booked → recorded → live |
 | **Shows** | Active shows that interview guests, with their latest episode, guest ratio and fit score |
 | **Pitches** | Edit, improve, approve and send each pitch; every send asks you to confirm |
 | **Inbox** | Host replies, with a drafted answer for each and booked/declined buttons |
 | **Platforms** | MatchMaker.fm, PodMatch, Podcast Guests, Qwoted, Connectively and MentionMatch, with your profile text ready to paste |
 | **Guest Brain** | Everything Booked knows about you; every pitch is built only from it |
-| **Results** | Booked, recorded and live episodes, plus prep sheets, promo kits and your reply rate |
+| **Results** | Booked, recorded and live episodes, who replied, prep sheets, promo kits and your reply rate. **Make a copy to share** saves the results as one file, without emails, chats or passwords |
 | **Connections** | Your sending email (password kept in the macOS keychain), practice mode and daily cap |
 
 ## Inside: the workspace (`~/Documents/Booked`)

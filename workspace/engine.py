@@ -11,7 +11,7 @@ a host replies. One switch turns it on or off.
   python3 engine.py dashboard    # writes dashboard.html
 Standard library only. Uses curl for HTTP and the `claude` CLI (or ANTHROPIC_API_KEY) to write pitches.
 """
-import email.header, json, os, re, unicodedata, sqlite3, subprocess, sys, time, smtplib, imaplib, email.utils, email, html
+import email.header, json, os, re, shutil, unicodedata, sqlite3, subprocess, sys, time, smtplib, imaplib, email.utils, email, html
 from email.message import EmailMessage
 from datetime import datetime, timezone, timedelta
 import xml.etree.ElementTree as ET
@@ -182,7 +182,8 @@ def mail_text(msg):
 def mail_kind(subject, body):
     """A rough label for the Inbox page, by keyword. The full message is always shown next to it."""
     t = plain(subject + "\n" + body)
-    if re.search(r"\b(going to|have to|will|need to) pass\b|not (looking|a fit|accepting)|aren.?t looking|have what (i|we) need|decided not", t): return "no"
+    if re.search(r"\b(going to|have to|will|need to) pass\b|not (looking|a fit|accepting)|aren.?t looking|decided not", t): return "no"
+    if re.search(r"have what (i|we) need|(reach out|be in touch) if|keep you in mind", t): return "later"
     if "read your pitch" in t: return "read"
     if re.search(r"^(updated )?invitation:|you.?re booked", t): return "calendar"
     if re.search(r"\$\s?\d[\d,]*", t) and re.search(r"\bfee\b|sponsored|sponsorship|package", t): return "paid"
@@ -277,6 +278,45 @@ def print_replies():
     for i, frm, subj in rest: print(f"{frm} | {subj} | id: {i}")
     DB.execute("update mails set seen=1"); DB.commit()
 
+SHARED = ("found", "sent", "followed_up", "applied", "replied", "booked", "recorded", "live", "declined", "bounced")
+SHOW_COLS = ("feed", "name", "host", "email", "apple_url", "last_ep", "recent", "guest_ratio", "fit", "score", "status", "pitch_subject", "pitch_body", "sent_at", "replied_at", "note")
+WANTS = {"paid": "Wants a fee", "pick a time": "Interested: pick a time", "form": "Wants a form filled in", "calendar": "Sent a calendar invite", "later": "Has the pitch, may reach out"}
+
+def share(path):
+    """Writes the results as one file for the guest: shows, dates and pitches. Never emails, chats, unsent drafts, passwords or the sender's details."""
+    me = [x.lower() for x in (CFG["sender"].get("email"), CFG["sender"].get("name"), (CFG["sender"].get("name") or "").split(" ")[0]) if x]
+    shows = []
+    for r in DB.execute(f"select {','.join(SHOW_COLS)} from shows where status in ({','.join('?' * len(SHARED))})", SHARED):
+        s = dict(zip(SHOW_COLS, r))
+        if s["status"] == "replied":
+            k = DB.execute("select kind from mails where feed=? and kind not in ('read','other','message') order by date desc limit 1", (s["feed"],)).fetchone()
+            s["note"] = WANTS.get(k[0] if k else "", "Replied")
+        elif s["status"] not in ("booked", "recorded", "live"): s["note"] = ""  # working notes stay private
+        shows.append(s)
+    guest = {}
+    for f in ("profile.md", "proof.md", "audience.md", "topics.md", "voice.md"):  # not boundaries, goals or rules: those are the booker's own notes
+        p = os.path.join(HERE, "guest", f)
+        if os.path.exists(p): guest[f] = "\n".join(l for l in open(p).read().splitlines() if not any(x in l.lower() for x in me))
+    json.dump({"booked_copy": 1, "made": now().isoformat(), "config": {k: CFG[k] for k in ("guest", "search_terms", "fit_keywords") if k in CFG}, "shows": shows, "guest": guest}, open(path, "w"), ensure_ascii=False, indent=1)
+    print(len(shows))
+
+def open_copy(path):
+    """Adds a shared copy to this workspace. Keeps the old files in before-copy-<time>, and turns practice mode on so nothing sends by itself."""
+    d = json.load(open(path))
+    if d.get("booked_copy") != 1: sys.exit("not a Booked copy")
+    old = os.path.join(HERE, "before-copy-" + now().strftime("%Y%m%d-%H%M%S")); os.makedirs(old)
+    DB.execute("vacuum into ?", (os.path.join(old, "engine.db"),))
+    shutil.copy(os.path.join(HERE, "config.json"), old)
+    if os.path.isdir(os.path.join(HERE, "guest")): shutil.copytree(os.path.join(HERE, "guest"), os.path.join(old, "guest"))
+    rows = [[s.get(c) for c in SHOW_COLS] for s in d["shows"] if s.get("status") in SHARED]
+    DB.executemany(f"insert or replace into shows({','.join(SHOW_COLS)}) values({','.join('?' * len(SHOW_COLS))})", rows); DB.commit()
+    os.makedirs(os.path.join(HERE, "guest"), exist_ok=True)
+    for f, text in d["guest"].items():
+        if re.fullmatch(r"[a-z]+\.md", f): open(os.path.join(HERE, "guest", f), "w").write(text)
+    cfg = {**CFG, **{k: v for k, v in d["config"].items() if k in ("guest", "search_terms", "fit_keywords")}, "dry_run": True}
+    json.dump(cfg, open(os.path.join(HERE, "config.json"), "w"), indent=2)
+    print(len(rows))
+
 def follow_up():
     cutoff = (now() - timedelta(days=CFG["followup_after_days"])).isoformat()
     for feed, mail, subj, host in DB.execute("select feed,email,pitch_subject,host from shows where status='sent' and sent_at<?", (cutoff,)).fetchall():
@@ -349,6 +389,8 @@ if __name__ == "__main__":
     elif a[0] == "mails":  # JSON for the app
         cols = ["id", "feed", "sender", "subject", "body", "date", "folder", "kind", "seen", "done"]
         print(json.dumps({"checked": kv("replies_checked"), "mails": [dict(zip(cols + ["show"], r)) for r in DB.execute(f"select {','.join('m.' + c for c in cols)}, s.name from mails m left join shows s on s.feed=m.feed order by m.date desc")]}))
+    elif a[0] == "share": share(a[1])
+    elif a[0] == "open-copy": open_copy(a[1])
     elif a[0] == "done":  # done MAIL_ID [0]  - dealt with, take it off the open list (0 puts it back)
         DB.execute("update mails set done=?, seen=1 where id=?", (0 if a[2:] == ["0"] else 1, a[1])); DB.commit(); print("ok")
     else: {"run": run, "discover": discover, "status": status, "dashboard": dashboard}[a[0]]()

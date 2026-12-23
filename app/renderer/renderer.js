@@ -7,7 +7,7 @@ const h = (html) => { const t = document.createElement("template"); t.innerHTML 
 
 const STAGES = [["found", "Found"], ["queued", "Pitch drafted"], ["approved", "Approved"], ["sent", "Sent"], ["applied", "Applied"], ["followed_up", "Followed up"], ["replied", "Replied"], ["booked", "Booked"], ["recorded", "Recorded"], ["live", "Live"]];
 const PAGES = [
-  ["studio", "Booking studio"], ["requests", "Requests"], ["pipeline", "Pipeline"], ["shows", "Shows"], ["pitches", "Pitches"], ["inbox", "Inbox"],
+  ["studio", "Today"], ["requests", "Requests"], ["pipeline", "Pipeline"], ["shows", "Shows"], ["pitches", "Pitches"], ["inbox", "Inbox"],
   ["platforms", "Platforms"], ["brain", "Guest Brain"], ["results", "Results"], ["connections", "Connections"],
 ];
 document.addEventListener("input", (e) => { if (!chat.contains(e.target)) e.target.dataset.dirty = 1; });  // unsaved typing holds back an automatic update
@@ -15,16 +15,17 @@ let page = localStorage.page || "studio", shows = [], requests = [], inbox = { c
 const openMails = () => inbox.mails.filter((x) => !x.done);
 
 // ---------- chat (lives across page switches) ----------
-const chat = h(`<div class="chat"><div class="chathead"><select class="hist" title="Past conversations"></select><button class="newchat">New chat</button></div><div class="log"></div>
+const chat = h(`<div class="chat"><div class="log"></div>
   <div class="quick"></div>
   <div class="composer"><textarea placeholder="Ask Booked… e.g. pitch 4 more shows"></textarea>
   <div style="display:flex;flex-direction:column;gap:6px"><button class="primary">Send</button><button class="stop" hidden>Stop</button></div></div></div>`);
 const log = $(".log", chat), box = $("textarea", chat), sendBtn = $(".primary", chat), stopBtn = $(".stop", chat);
 let chatId = null, working = false, cur = null;
-const hist = $(".hist", chat);
+// Every conversation is listed in the left sidebar, newest first; the one on screen is highlighted.
 async function loadHist() {
   const list = await B.chats.list();
-  hist.innerHTML = `<option value="">Past conversations (${list.length})</option>` + list.map((c) => `<option value="${esc(c.id)}" ${c.id === chatId ? "selected" : ""}>${esc(new Date(c.updated).toLocaleDateString(undefined, { day: "numeric", month: "short" }) + " · " + c.title)}</option>`).join("");
+  $("#chats").innerHTML = list.map((c) => `<a data-c="${esc(c.id)}" class="${page === "chat" && c.id === chatId ? "on" : ""}" title="${esc(c.title)}"><span>${esc(c.title)}</span><small>${new Date(c.updated).toLocaleDateString(undefined, { day: "numeric", month: "short" })}</small></a>`).join("") || `<p class="small">Your chats appear here.</p>`;
+  for (const a of document.querySelectorAll("#chats a")) a.onclick = () => { if (a.dataset.c !== chatId) openChat(a.dataset.c); go("chat"); };
   return list;
 }
 async function openChat(id) {
@@ -34,8 +35,7 @@ async function openChat(id) {
   else for (const [who, t] of c.msgs) { if (who === "me") bubble("me", t); else bubble("", "").innerHTML = md(t); }
   loadHist();
 }
-hist.onchange = () => hist.value && openChat(hist.value);
-$(".newchat", chat).onclick = () => openChat(null);
+$(".newchat").onclick = () => { openChat(null); go("chat"); box.focus(); };
 loadHist().then((l) => l.length && openChat(l[0].id));
 const QUICK = ["/continue", "Set me up", "Find shows", "Apply me to 10 shows", "Draft 4 pitches", "Check replies", "Follow-ups due", "Write my platform profiles", "/done"];
 for (const q of QUICK) { const b = h(`<button>${q}</button>`); b.onclick = () => ask(q === "Set me up" ? "/start" : q); $(".quick", chat).append(b); }
@@ -69,7 +69,7 @@ B.claude.hasToken().then((t) => { if (!t) log.append(signIn("First, connect Book
 bubble("", "Hi, I'm Booked, your podcast booking department. New here? Press “Set me up” and I'll ask you about 17 questions to learn what makes you worth booking. Nothing is ever sent without your yes.");
 async function ask(text) {
   if (!text.trim() || working) return;
-  if (page !== "studio") go("studio");
+  if (page !== "chat") go("chat");
   bubble("me", text); box.value = ""; working = true; sendBtn.disabled = true; stopBtn.hidden = false; cur = null;
   const thinking = bubble("tool", "Working…");
   const r = await B.chat.send(text, chatId); if (r.chatId && r.chatId !== chatId) { chatId = r.chatId; loadHist(); }
@@ -83,7 +83,7 @@ B.chat.on((ev) => {
   else if (ev.type === "error") bubble("err", ev.text);
   else if (ev.type === "login") { log.append(signIn(ev.text)); log.scrollTop = 1e9; }
   else if (ev.type === "login-ok") { for (const c of document.querySelectorAll(".signin")) c.remove(); bubble("", "✓ You're signed in to Claude for a year. Ask me anything."); foot(); if (page === "connections") render(); }
-  else if (ev.type === "replies") refresh();
+  else if (ev.type === "replies") { if (!$("#main [data-dirty]")) refresh(); }  // never wipe what the user is typing
   else if (ev.type === "done") done();
 });
 sendBtn.onclick = () => ask(box.value);
@@ -118,10 +118,10 @@ async function foot() {
    <div><span class="dot ${cfg.dry_run ? "" : "on"}"></span>${cfg.dry_run ? "Practice mode (nothing sends)" : "Live sending"}</div>`;
 }
 async function refresh() { [shows, requests, inbox] = await Promise.all([B.shows.list(), B.requests.list(), B.mails.list()]); nav(); render(); foot(); }
-function go(p) { page = localStorage.page = p; nav(); render(); }
+function go(p) { page = localStorage.page = p; nav(); render(); loadHist(); }
 
 const view = {};
-function render() { const m = $("#main"); m.innerHTML = ""; view[page](m); }
+function render() { const m = $("#main"); if (page === "chat" && chat.isConnected) return; m.innerHTML = ""; view[page](m); }
 
 // ---------- pages ----------
 B.requests.onChange(() => refresh());
@@ -158,14 +158,15 @@ function people() {
     .filter((x) => { const k = x.feed || x.sender; if (seen.has(k)) return false; seen.add(k); return true; });
   const name = (x) => x.sender.replace(/<.*/, "").replace(/ via Qwoted/, "").replace(/"/g, "").trim() || x.sender;
   const booked = shows.filter((s) => s.status === "booked");
-  return `<h2>Hosts to answer (${rows.length})</h2><ul class="briefing">${rows.map((x) => `<li><b>${esc(name(x))}</b>${x.show ? `, ${esc(x.show.split(" | ")[0])}` : ""}<br><span class="small"><b>${KIND[x.kind] || ""}</b> · ${when(x.date)}</span></li>`).join("") || "<li>Nobody is waiting on you.</li>"}</ul>
-   <p class="small">Mailbox last checked ${inbox.checked ? when(inbox.checked) : "never"}. Open Inbox to read and answer.</p>
-   ${booked.length ? `<h2>Booked (${booked.length})</h2><ul class="briefing">${booked.map((s) => `<li><b>${esc(s.name.split(" | ")[0])}</b>${s.host ? `, ${esc(s.host)}` : ""}<br><span class="small">${esc(s.note || "")}</span></li>`).join("")}</ul>` : ""}`;
+  return `<div class="two"><div><h2>Hosts to answer (${rows.length})</h2><ul class="briefing">${rows.map((x) => `<li><b>${esc(name(x))}</b>${x.show ? `, ${esc(x.show.split(" | ")[0])}` : ""}<br><span class="small"><b>${KIND[x.kind] || ""}</b> · ${when(x.date)}</span></li>`).join("") || "<li>Nobody is waiting on you.</li>"}</ul>
+   <p class="small">Mailbox last checked ${inbox.checked ? when(inbox.checked) : "never"}. Open Inbox to read and answer.</p></div>
+   <div>${booked.length ? `<h2>Booked (${booked.length})</h2><ul class="briefing">${booked.map((s) => `<li><b>${esc(s.name.split(" | ")[0])}</b>${s.host ? `, ${esc(s.host)}` : ""}<br><span class="small">${esc(s.note || "")}</span></li>`).join("")}</ul>` : ""}</div></div>`;
 }
+view.chat = (m) => { m.append(chat); log.scrollTop = 1e9; };
 view.studio = (m) => {
   const c = counts(), due = shows.filter((s) => s.status === "sent" && s.followup_at && s.followup_at <= new Date().toISOString());
-  const left = h(`<div style="overflow:auto"><h1>Booking studio</h1><p class="sub">Today at a glance. Ask anything on the right.</p>
-   <div class="cards">${[["Pitched", (c.sent || 0) + (c.applied || 0) + (c.followed_up || 0) + (c.replied || 0) + (c.booked || 0) + (c.recorded || 0) + (c.live || 0)], ["Hosts who wrote", new Set(inbox.mails.filter((x) => x.kind !== "other").map((x) => x.feed || x.sender)).size], ["Booked", (c.booked || 0) + (c.recorded || 0) + (c.live || 0)], ["Waiting for you", (c.queued || 0)]]
+  m.append(h(`<div><h1>Today</h1><p class="sub">Who wrote, what is booked and what needs you.</p>
+   <div class="cards">${[["Pitched", (c.sent || 0) + (c.applied || 0) + (c.followed_up || 0) + (c.replied || 0) + (c.booked || 0) + (c.recorded || 0) + (c.live || 0)], ["Hosts who wrote", Math.max(new Set(inbox.mails.filter((x) => !["other", "read"].includes(x.kind)).map((x) => x.feed || x.sender)).size, (c.replied || 0) + (c.booked || 0) + (c.declined || 0))], ["Booked", (c.booked || 0) + (c.recorded || 0) + (c.live || 0)], ["Waiting for you", (c.queued || 0)]]
      .map(([k, v]) => `<div class="card stat"><b>${v}</b><span>${k}</span></div>`).join("")}</div>
    ${people()}<h2>Also</h2><ul class="briefing">
      ${requests.filter((r) => r.status === "new").length ? `<li><b>${requests.filter((r) => r.status === "new").length}</b> host request(s) to answer now: open Requests.</li>` : ""}
@@ -173,8 +174,7 @@ view.studio = (m) => {
      ${c.queued ? `<li><b>${c.queued}</b> pitch${c.queued > 1 ? "es" : ""} need your approval.</li>` : ""}
      ${c.found ? `<li><b>${c.found}</b> researched shows ready to pitch.</li>` : ""}
      ${!shows.length ? `<li>No shows yet. Press <b>Set me up</b>, then <b>Find shows</b>.</li>` : ""}
-   </ul></div>`);
-  const wrap = h(`<div class="studio"></div>`); wrap.append(left, chat); m.append(wrap); log.scrollTop = 1e9;
+   </ul></div>`));
 };
 
 view.pipeline = (m) => {
@@ -229,7 +229,7 @@ view.pitches = (m) => {
   m.append(grid);
 };
 
-const KIND = { read: "Opened your pitch", no: "Maybe a no", paid: "Wants a fee", "pick a time": "Interested: pick a time", form: "Wants a form filled in", calendar: "Calendar invite", message: "Read this one" };
+const KIND = { read: "Opened your pitch", later: "Has your pitch, may reach out", no: "Maybe a no", paid: "Wants a fee", "pick a time": "Interested: pick a time", form: "Wants a form filled in", calendar: "Calendar invite", message: "Read this one" };
 const when = (t) => new Date(t).toLocaleString(undefined, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
 view.inbox = (m) => {
   const open = openMails(), other = inbox.mails.filter((x) => x.kind === "other"), old = inbox.mails.filter((x) => x.done && x.kind !== "other");
@@ -305,20 +305,25 @@ view.brain = async (m) => {
 view.results = (m) => {
   const list = shows.filter((s) => ["booked", "recorded", "live"].includes(s.status));
   const c = counts(), pitched = shows.filter((s) => !["found", "queued", "approved"].includes(s.status)).length;
-  m.append(h(`<div><h1>Results</h1><p class="sub">Reply rate ${pitched ? Math.round(((c.replied || 0) + list.length) / pitched * 100) : 0}% across ${pitched} pitches. ${list.length} booked so far.</p><button id="rev">Run weekly review</button></div>`));
+  m.append(h(`<div><h1>Results</h1><p class="sub">Reply rate ${pitched ? Math.round(((c.replied || 0) + list.length) / pitched * 100) : 0}% across ${pitched} pitches. ${list.length} booked so far.</p><button id="rev">Run weekly review</button> <button id="copy">Make a copy to share</button> <span class="small" id="copied"></span></div>`));
+  $("#copy", m).onclick = async () => { const r = await B.copy.make(); if (r.ok) $("#copied").textContent = `Saved with ${r.out.trim()} shows. It has no emails, chats or passwords in it.`; else if (r.err) $("#copied").textContent = "Couldn't make the copy: " + r.err.trim().split("\n").pop(); };
   $("#rev", m).onclick = () => ask("/review");
-  if (!list.length) return m.append(h(`<p class="empty">Booked, recorded and live episodes appear here.</p>`));
+  const rest = [["Hosts who replied", ["replied"]], ["Pitched, waiting to hear", ["sent", "applied", "followed_up"]], ["Said no", ["declined"]]].map(([t, st]) => [t, shows.filter((s) => st.includes(s.status))]).filter(([, l]) => l.length);
+  // What the host wants: from their latest email, or from the note when this workspace is a shared copy without emails.
+  const wants = (s) => { const x = inbox.mails.find((y) => y.feed === s.feed && !["read", "other", "message"].includes(y.kind)); return x ? KIND[x.kind] : inbox.mails.length ? "Replied" : s.note || "Replied"; };
+  const others = h(`<div>${rest.map(([t, l]) => `<h2>${t} (${l.length})</h2><table><tbody>${l.map((s) => `<tr><td><b>${esc(s.name)}</b><small>${esc(s.host)}</small>${s.status === "replied" ? `<small><b>${esc(wants(s))}</b></small>` : ""}</td><td>${s.sent_at ? day(s.sent_at) : ""}</td></tr>`).join("")}</tbody></table>`).join("")}</div>`);
+  if (!list.length) { m.append(h(`<p class="empty">Booked, recorded and live episodes appear here.</p>`)); return m.append(others); }
   const t = h(`<table style="margin-top:14px"><thead><tr><th>Show</th><th>Stage</th><th></th></tr></thead><tbody></tbody></table>`);
   for (const s of list) {
     const next = { booked: "recorded", recorded: "live" }[s.status];
-    const tr = h(`<tr><td><b>${esc(s.name)}</b><small>${esc(s.host)}</small></td><td><span class="pill ${s.status}">${s.status}</span></td>
+    const tr = h(`<tr><td><b>${esc(s.name)}</b><small>${esc(s.host)}</small><small>${esc(s.note || "")}</small></td><td><span class="pill ${s.status}">${s.status}</span></td>
       <td class="row"><button class="prep">Prep sheet</button><button class="promo">Promo kit</button>${next ? `<button class="adv">Mark ${next}</button>` : ""}</td></tr>`);
     $(".prep", tr).onclick = () => ask(`/prep ${s.name}`);
     $(".promo", tr).onclick = () => ask(`/promo ${s.name}`);
     if (next) $(".adv", tr).onclick = async () => { await B.shows.set(s.feed, next); refresh(); };
     $("tbody", t).append(tr);
   }
-  m.append(t);
+  m.append(t, others);
 };
 
 view.connections = async (m) => {
@@ -341,6 +346,8 @@ view.connections = async (m) => {
       <label>Follow up after (days)</label><input id="fu" type="number" min="2" max="21">
       <div class="row" style="margin-top:10px"><button id="save2" class="primary">Save</button><span class="small" id="out2"></span></div>
       <p class="small" style="margin-top:14px">Workspace: ${esc(ws)} <button id="ows">Open</button></p></div>
+    <div class="card"><b>Open a copy</b><p class="small">Did someone send you a Booked copy? Open it here to see your shows and results. Your current files are kept in a folder first, and practice mode goes on so nothing sends by itself.</p>
+      <div class="row"><button class="primary" id="opencopy">Open a copy…</button><span class="small" id="out3"></span></div></div>
    </div></div>`);
   $("#nm", f).value = s.name || ""; $("#rl", f).value = s.role || ""; $("#em", f).value = s.email || ""; $("#sh", f).value = s.smtp_host || ""; $("#ih", f).value = s.imap_host || "";
   $("#pv", f).onchange = (e) => { const p = PRESETS[e.target.value]; if (p) { $("#sh", f).value = p[0]; $("#ih", f).value = p[1]; } };
@@ -352,6 +359,7 @@ view.connections = async (m) => {
     $("#out", f).textContent = msg; foot();
   };
   $("#save2", f).onclick = async () => { const c = await B.config.get(); c.dry_run = $("#dry", f).checked; c.daily_cap = +$("#cap", f).value; c.followup_after_days = +$("#fu", f).value; await B.config.set(c); $("#out2", f).textContent = "Saved."; foot(); };
+  $("#opencopy", f).onclick = async () => { const r = await B.copy.open(); if (r.ok) { await refresh(); go("results"); } else if (r.err) $("#out3", f).textContent = "That file isn't a Booked copy."; };
   $("#ows", f).onclick = () => B.open(".");
   if (claude) $("#claudecard", f).append(await B.claude.hasToken() ? h(`<p class="small">✓ Signed in for a year. <a href="#" id="resign">Sign in again</a></p>`) : signIn(""));
   const rs = $("#resign", f); if (rs) rs.onclick = (e) => { e.preventDefault(); rs.parentElement.replaceWith(signIn("")); };

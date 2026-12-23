@@ -12,6 +12,8 @@ assert e.match_show(rows, "z@x.com", "Zed", "big deal today", "") == ""      # s
 assert e.match_show(rows, "z@example.com", "Zed", "Re: application", "a good fit for Marketing Every Day.") == "c"
 assert e.match_show(rows, "z@example.com", "Zed", "hello", "nothing") == ""
 assert e.mail_kind("Re: x", "We're going to pass.") == "no"
+assert e.mail_kind("x", "We have what I need for now and will reach out if I need any more.") == "later"
+assert e.mail_kind("x", "Not looking for guests, but we will keep you in mind") == "no"
 assert e.mail_kind("Re: x", "We have a $75 sponsored interview option") == "paid"
 assert e.mail_kind("x", "please book a 15-minute call") == "pick a time"
 assert e.mail_kind("x", "Please complete this form") == "form"
